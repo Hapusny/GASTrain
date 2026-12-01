@@ -20,6 +20,11 @@ AC_EnemyCharacter* AC_GameMode::SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorC
     if (!IsValid(ActorClass))return Actor;
     Actor = World->SpawnActor<AC_EnemyCharacter>(ActorClass, Location,FRotator(0.f,0.f,0.f));
     if (!IsValid(Actor))return Actor;
+
+    //M-01：所有生成路径统一登记，保证 GetEnemyCount 准确
+    if (GetEnemyCount() == 0)bWaveFinishedBroadcast = false;
+    Enemys.AddUnique(MakeWeakObjectPtr(Actor));
+
     if (Values.Num() == 0) return Actor;
 
     // 1. 计算总权重
@@ -44,7 +49,6 @@ AC_EnemyCharacter* AC_GameMode::SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorC
     // 保底返回最后一个（浮点误差兜底）
     Actor->GiveGlyph(Values.Num(), GlyphPool);
 
-	Enemys.Add(MakeWeakObjectPtr(Actor));
     return Actor;
 }
 
@@ -61,9 +65,26 @@ void AC_GameMode::SpawnPheromone(FVector Location, UClass* MarkedGlyphClass)
 	GS->AddPheromone(Pheromone);
 }
 
+int32 AC_GameMode::GetEnemyCount() const
+{
+    int32 Count = 0;
+    for (const TWeakObjectPtr<AC_EnemyCharacter>& Enemy : Enemys)
+    {
+        if (Enemy.IsValid())Count++;
+    }
+    return Count;
+}
+
 void AC_GameMode::RemoveEnemy(AC_EnemyCharacter* Enemy)
 {
     if (!IsValid(Enemy))return;
-	Enemys.Remove(Enemy);
-    if (GetEnemyCount() == 0)BP_WaveFinished();
+    Enemys.Remove(Enemy);
+    Enemys.RemoveAll([](const TWeakObjectPtr<AC_EnemyCharacter>& Entry) { return !Entry.IsValid(); });
+
+    //M-20：每个阶段只广播一次波次完成
+    if (GetEnemyCount() == 0 && !bWaveFinishedBroadcast)
+    {
+        bWaveFinishedBroadcast = true;
+        BP_WaveFinished();
+    }
 }

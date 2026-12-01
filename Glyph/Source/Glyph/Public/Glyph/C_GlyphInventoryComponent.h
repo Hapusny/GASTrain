@@ -72,6 +72,11 @@ private:
 
 	void UnbindGlyph();
 
+	//M-16：蓄力有效性检查与中断
+	bool IsRunningChargeValid() const;
+
+	void AbortRunningCharge();
+
 	//ChargeInput
 	TWeakObjectPtr<UC_GlyphBase> RunningGlyph;
 

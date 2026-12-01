@@ -6,6 +6,7 @@
 #include "Glyph/C_GlyphBase.h"
 #include "GameplayEffectExtension.h"
 #include "Ability/C_Tags.h"
+#include "GlyphLog.h"
 
 void UC_AttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data)
 {
@@ -28,21 +29,22 @@ void UC_AttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 		float NewHealth = OldHealth - FinalDamage;
 		SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
 
-		// 死亡判定
-		if (GetHealth() <= 0.f)
+		// 死亡判定（M-19：无有效来源也要走死亡流程；只在生命由正数归零时触发一次）
+		if (GetHealth() <= 0.f && OldHealth > 0.f)
 		{
-			// 获取伤害来源
-			AActor* Instigator = Data.EffectSpec.GetContext().GetInstigator();
-
-			// 提取伤害来源Glyph
+			// 提取伤害来源Glyph（可为空）
 			UC_GlyphBase* SourceGlyph = Cast<UC_GlyphBase>(Data.EffectSpec.GetContext().GetSourceObject());
+			UClass* SourceGlyphClass = IsValid(SourceGlyph) ? SourceGlyph->GetClass() : nullptr;
 
 			// 调用死亡处理函数
 			UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
 			if (IsValid(ASC)) {
 				AC_BaseCharacter* SelfCharacter = Cast<AC_BaseCharacter>(ASC->GetAvatarActor());
-				if (IsValid(SelfCharacter) && IsValid(SourceGlyph)){
-					SelfCharacter->HandleDeath(SourceGlyph->GetClass());
+				if (IsValid(SelfCharacter)) {
+					SelfCharacter->HandleDeath(SourceGlyphClass);
+					if (SourceGlyphClass == nullptr) {
+						UE_LOG(LogGlyph, Log, TEXT("%s died without a valid glyph source"), *GetNameSafe(SelfCharacter));
+					}
 				}
 			}
 		}

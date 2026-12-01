@@ -6,6 +6,7 @@
 #include "AbilitySystemComponent.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Map/C_GameMode.h"
+#include "GlyphLog.h"
 
 AC_EnemyCharacter::AC_EnemyCharacter()
 {
@@ -41,10 +42,18 @@ void AC_EnemyCharacter::GiveGlyph(int32 Level,TMap<TSubclassOf<UC_GlyphBase>, fl
 
 void AC_EnemyCharacter::HandleDeath(UClass* MarkedGlyphClass)
 {
-    GlyphInventoryComponent->RemoveAllGlyph();
-	AC_GameMode* GM = Cast<AC_GameMode>(GetWorld()->GetAuthGameMode());
+    if (IsValid(GlyphInventoryComponent))GlyphInventoryComponent->RemoveAllGlyph();
+
+    UWorld* World = GetWorld();
+    AC_GameMode* GM = IsValid(World) ? Cast<AC_GameMode>(World->GetAuthGameMode()) : nullptr;
     if (IsValid(GM)) {
-        GM->SpawnPheromone(GetActorLocation(), MarkedGlyphClass);
+        //M-19：无有效来源刻印时不计入信息素，但死亡流程照常进行
+        if (IsValid(MarkedGlyphClass)) {
+            GM->SpawnPheromone(GetActorLocation(), MarkedGlyphClass);
+        }
+        else {
+            UE_LOG(LogGlyph, Log, TEXT("%s died without a glyph source; pheromone not counted"), *GetNameSafe(this));
+        }
         GM->RemoveEnemy(this);
     }
     BP_HandleDeath(MarkedGlyphClass);

@@ -6,6 +6,8 @@
 #include "AbilitySystemComponent.h"
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Character/C_BaseCharacter.h"
+#include "Ability/C_GameplayAbility.h"
+#include "GlyphLog.h"
 
 UC_GlyphInventoryComponent::UC_GlyphInventoryComponent()
 {
@@ -50,6 +52,15 @@ void UC_GlyphInventoryComponent::RemoveGlyph(UC_GlyphBase* TargetGlyph)
 void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphType TargetType)
 {
 	if (!TargetGlyph || !IsValid(TargetGlyph))return;
+	//M-21：只有库容内的刻印才能改变放置位
+	if (!GlyphInventory.Contains(TargetGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("SetGlyphType rejected: %s is not in inventory"), *TargetGlyph->GlyphName.ToString());
+		return;
+	}
+	if (TargetType == EGlyphType::None) {
+		UE_LOG(LogGlyph, Warning, TEXT("SetGlyphType rejected: target type None is invalid for %s"), *TargetGlyph->GlyphName.ToString());
+		return;
+	}
 	if (TargetType == TargetGlyph->GlyphType)return;
 
 	UnbindGlyph();
@@ -73,11 +84,32 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 
 void UC_GlyphInventoryComponent::RemoveAllGlyph()
 {
-	for (UC_GlyphBase* Glyph : GlyphInventory){
-		OnGlyphInventoryChange.Broadcast(false, Glyph->GlyphName);
-		if (Glyph->GlyphType != EGlyphType::None)SlotContent(1,Glyph->GlyphType);
+	//M-04：解绑 → 清空槽位/重置类型 → 清空数组 → 广播 → 标记销毁
+	UnbindGlyph();
+
+	AttackSlot[0] = nullptr;
+	AttackSlot[1] = nullptr;
+	SkillSlot[0] = nullptr;
+	SkillSlot[1] = nullptr;
+	MoveSlot[0] = nullptr;
+	MoveSlot[1] = nullptr;
+
+	TArray<UC_GlyphBase*> RemovedGlyphs;
+	RemovedGlyphs.Reserve(GlyphInventory.Num());
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory) {
+		if (IsValid(Glyph))RemovedGlyphs.Add(Glyph);
 	}
 	GlyphInventory.Empty();
+
+	BindGlyph();
+
+	for (UC_GlyphBase* Glyph : RemovedGlyphs) {
+		const EGlyphType OldType = Glyph->GlyphType;
+		Glyph->GlyphType = EGlyphType::None;
+		OnGlyphInventoryChange.Broadcast(false, Glyph->GlyphName);
+		if (OldType != EGlyphType::None)OnGlyphTypeChange.Broadcast(EGlyphType::None, Glyph->GlyphName, OldType);
+		Glyph->MarkAsGarbage();
+	}
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::NameToGlyph(FName Name)
@@ -154,20 +186,55 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 void UC_GlyphInventoryComponent::EndRunningCharge()
 {
 	if (!RunningGlyph.IsValid())return;
-	if (ChargeIndex != -1 && ChargeIndex < RunningContext.ChargeContexts.Num()) {
+	if (ChargeIndex == -1)return;
+	//M-16：刻印或所属 Ability 失效时中断蓄力，不再激活
+	if (!IsRunningChargeValid()) {
+		AbortRunningCharge();
+		return;
+	}
+
+	if (ChargeIndex < RunningContext.ChargeContexts.Num()) {
 		ChargeIndex = -1;
 		if (RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
-		if (!IsValid(GetWorld()))return;
+		RunningMontage = nullptr;
+		if (!IsValid(GetWorld())) {
+			RunningGlyph = nullptr;
+			return;
+		}
 		SettleCharge(RunningContext, GetWorld()->GetTimeSeconds() - ChargeStartTime);
-		RunningGlyph->RunningConfiguration = RunningContext;
-		RunningGlyph->ActivateGlyph();
+		UC_GlyphBase* Glyph = RunningGlyph.Get();
+		if (IsValid(Glyph)) {
+			Glyph->RunningConfiguration = RunningContext;
+			Glyph->ActivateGlyph();
+		}
+		RunningGlyph = nullptr;
 	}
+}
+
+bool UC_GlyphInventoryComponent::IsRunningChargeValid() const
+{
+	const UC_GlyphBase* Glyph = RunningGlyph.Get();
+	if (!IsValid(Glyph) || !Glyph->OwningAbility.IsValid())return false;
+
+	const UC_GameplayAbility* Ability = Cast<UC_GameplayAbility>(Glyph->OwningAbility.Get());
+	return IsValid(Ability) && Ability->IsActive();
+}
+
+void UC_GlyphInventoryComponent::AbortRunningCharge()
+{
+	if (ChargeIndex != -1) {
+		UE_LOG(LogGlyph, Warning, TEXT("Charge aborted: running glyph or owning ability is no longer valid"));
+	}
+	ChargeIndex = -1;
+	if (RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
+	RunningMontage = nullptr;
+	RunningGlyph = nullptr;
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::GetSlotContent(EGlyphType Type)
 {
-	if(SlotContent(0, Type) == nullptr)GEngine->AddOnScreenDebugMessage(-1, 10.0f, FColor::Green, FString::Printf(TEXT("111")));
-	return SlotContent(0,Type);
+	//M-06：移除调试屏显，只做一次查询
+	return SlotContent(0, Type);
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::CreateGlyphInstance(TSubclassOf<UC_GlyphBase> GlyphClass)
@@ -183,12 +250,22 @@ void UC_GlyphInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	if (!IsValid(GetWorld()))return;
 	if (ChargeIndex != -1) {
+		//M-16：刻印或所属 Ability 失效时中断蓄力，不再激活
+		if (!IsRunningChargeValid()) {
+			AbortRunningCharge();
+			return;
+		}
 		if (ChargeIndex >= RunningContext.ChargeContexts.Num()) {
 			ChargeIndex = -1;
 			if(RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
+			RunningMontage = nullptr;
 			SettleCharge(RunningContext, GetWorld()->GetTimeSeconds() - ChargeStartTime);
-			RunningGlyph->RunningConfiguration = RunningContext;
-			RunningGlyph->ActivateGlyph();
+			UC_GlyphBase* Glyph = RunningGlyph.Get();
+			if (IsValid(Glyph)) {
+				Glyph->RunningConfiguration = RunningContext;
+				Glyph->ActivateGlyph();
+			}
+			RunningGlyph = nullptr;
 		}
 		else if ((GetWorld()->GetTimeSeconds() - IndexChangeTime) >= RunningContext.ChargeContexts[ChargeIndex].ChargeTime) {
 			ChargeIndex++;

@@ -11,6 +11,7 @@
 #include "Ability/C_AttributeSet.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "Ability/C_Tags.h"
+#include "GlyphLog.h"
 
 void UC_GlyphBase::ActivateGlyph()
 {
@@ -82,7 +83,7 @@ TArray<AActor*> UC_GlyphBase::SpawnActor(TSubclassOf<AC_GlyphSpawnActor> ActorCl
     if (!IsValid(Owner))return Actors;
 
     //生成
-    AC_GlyphSpawnActor* SpawnedActor;
+    AC_GlyphSpawnActor* SpawnedActor = nullptr;
 
     FTransform Transform;
     if (!GlyphSpawnActorContext.bOverrideOrigin)Transform.SetLocation(Owner->GetActorLocation());
@@ -104,7 +105,7 @@ TArray<AActor*> UC_GlyphBase::SpawnActor(TSubclassOf<AC_GlyphSpawnActor> ActorCl
 
             SpawnedActor->FinishSpawning(Transform);
         }
-        Actors.Add(SpawnedActor);
+        if (SpawnedActor) Actors.Add(SpawnedActor);
         break;
 
     case EGlyphSpawnActorType::Orbit:
@@ -151,7 +152,7 @@ TArray<AActor*> UC_GlyphBase::SphereCollisionOverlapCheck(AActor* AvatarActor, f
 
     for (const FOverlapResult& Result : OverlapResults) {
         AC_BaseCharacter* BaseCharacter = Cast<AC_BaseCharacter>(Result.GetActor());
-        if (!IsValid(Result.GetActor()))continue;
+        if (!IsValid(BaseCharacter))continue;
         ActorsHit.AddUnique(BaseCharacter);
     }
 
@@ -195,7 +196,7 @@ TArray<AActor*> UC_GlyphBase::BoxCollisionOverlapCheck(AActor* AvatarActor, FVec
 
     for (const FOverlapResult& Result : OverlapResults) {
         AC_BaseCharacter* BaseCharacter = Cast<AC_BaseCharacter>(Result.GetActor());
-        if (!IsValid(Result.GetActor()))continue;
+        if (!IsValid(BaseCharacter))continue;
         ActorsHit.AddUnique(BaseCharacter);
     }
 
@@ -257,7 +258,7 @@ TArray<AActor*> UC_GlyphBase::LineCollisionHitCheck(AActor* AvatarActor, float L
 
     for (const FHitResult& Result : HitResults) {
         AC_BaseCharacter* BaseCharacter = Cast<AC_BaseCharacter>(Result.GetActor());
-        if (!IsValid(Result.GetActor()))continue;
+        if (!IsValid(BaseCharacter))continue;
         ActorsHit.AddUnique(BaseCharacter);
     }
 
@@ -313,9 +314,16 @@ float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttr
         ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
     }
 
-    //命中事件
+    //命中事件（M-03：OwningAbility 失效时跳过事件并记录日志，伤害已照常结算）
+    AActor* Instigator = OwningAbility.IsValid() ? OwningAbility->GetAvatarActorFromActorInfo() : nullptr;
+    if (!IsValid(Instigator))
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("ApplyDamageToTarget: OwningAbility is invalid, hit event skipped (Glyph=%s)"), *GetNameSafe(this));
+        return Damage;
+    }
+
     FGameplayEventData Payload;
-    Payload.Instigator = OwningAbility->GetAvatarActorFromActorInfo();
+    Payload.Instigator = Instigator;
     Payload.Target = TargetCharacter;
     Payload.EventMagnitude = Damage;
     Payload.OptionalObject = OptionalParticleSystem;

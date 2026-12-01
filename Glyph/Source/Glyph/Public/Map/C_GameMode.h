@@ -31,7 +31,7 @@ public:
 	void SpawnPheromone(FVector Location, UClass* MarkedGlyphClass);
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
-	int32 GetEnemyCount()const { return Enemys.Num(); }
+	int32 GetEnemyCount()const;
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	void RemoveEnemy(AC_EnemyCharacter* Enemy);
@@ -41,4 +41,7 @@ public:
 
 private:
 	TArray<TWeakObjectPtr<AC_EnemyCharacter>>Enemys;
+
+	//M-20：每个阶段只广播一次波次完成
+	bool bWaveFinishedBroadcast = false;
 };
