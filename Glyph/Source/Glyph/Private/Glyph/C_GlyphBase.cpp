@@ -21,6 +21,61 @@ void UC_GlyphBase::ActivateGlyph()
     if (GlyphType == EGlyphType::MoveBase) MoveBase();
 }
 
+FName UC_GlyphBase::GetGlyphID() const
+{
+    //D0-2：GlyphID 未填时回退 GlyphName，保证 8 枚 BP 迁移期唯一性可用
+    return GlyphID.IsNone() ? GlyphName : GlyphID;
+}
+
+FGlyphConfigurationContext BuildRunningContext(
+    const UC_GlyphBase* BaseGlyph,
+    const UC_GlyphBase* VariantGlyph,
+    EGlyphType SlotType,
+    int32 Level,
+    const TArray<FGlyphAffix>& Affixes)
+{
+    //Affixes 在 D2 接入词条应用；当前保留参数以固定装配契约
+    (void)Affixes;
+
+    FGlyphConfigurationContext Context;
+    if (!IsValid(BaseGlyph)) {
+        UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: BaseGlyph is invalid (SlotType=%d)"), static_cast<int32>(SlotType));
+        return Context;
+    }
+
+    //1. 复制本位对应功能槽的基础配置
+    switch (SlotType) {
+    case EGlyphType::AttackBase: Context = BaseGlyph->AttackConfiguration; break;
+    case EGlyphType::SkillBase:  Context = BaseGlyph->SkillConfiguration; break;
+    case EGlyphType::MoveBase:   Context = BaseGlyph->MoveConfiguration; break;
+    default:
+        UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: unsupported slot type %d for glyph %s"), static_cast<int32>(SlotType), *GetNameSafe(BaseGlyph));
+        return Context;
+    }
+
+    //2. 等级缩放（等级 1 恒等；只缩放伤害/生成物伤害/效果时间）
+    static const float DamageMultipliers[3] = { 1.0f, 1.25f, 1.5f };
+    static const float EffectTimeMultipliers[3] = { 1.0f, 1.1f, 1.2f };
+    const int32 LevelIndex = FMath::Clamp(Level, 1, 3) - 1;
+    Context.Damage *= DamageMultipliers[LevelIndex];
+    Context.SpawnActorContext.Damage *= DamageMultipliers[LevelIndex];
+    Context.EffectTime *= EffectTimeMultipliers[LevelIndex];
+
+    //3. 词条应用在 D2 接入，顺序保持在变位预处理之前
+
+    //4. 变位预处理（PreProcessContext 为蓝图事件，非 const）
+    if (IsValid(VariantGlyph)) {
+        UC_GlyphBase* MutableVariant = const_cast<UC_GlyphBase*>(VariantGlyph);
+        Context = MutableVariant->PreProcessContext(SlotType, Context);
+    }
+
+    UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: Glyph=%s Slot=%d Level=%d Damage=%.2f SpawnDamage=%.2f EffectTime=%.2f"),
+        *BaseGlyph->GetGlyphID().ToString(), static_cast<int32>(SlotType), Level,
+        Context.Damage, Context.SpawnActorContext.Damage, Context.EffectTime);
+
+    return Context;
+}
+
 void UC_GlyphBase::BaseEvent(EBaseEventType EventType, const FGlyphEventContext& Context)
 {
     OnBaseEvent.Broadcast(EventType, Context);

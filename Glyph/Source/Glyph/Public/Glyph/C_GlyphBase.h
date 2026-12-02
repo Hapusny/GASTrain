@@ -55,6 +55,35 @@ enum class EGlyphSpawnActorType : uint8
 	Orbit
 };
 
+UENUM(BlueprintType)
+enum class EGlyphAffixType : uint8
+{
+	Damage,
+	CooldownReduction,
+	CollisionSize,
+	SpawnActorDamage,
+	EffectTime,
+	MoveFactor
+};
+
+USTRUCT(BlueprintType)
+struct FGlyphAffix
+{
+	GENERATED_BODY()
+
+	//词条类型
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Affix")
+	EGlyphAffixType AffixType = EGlyphAffixType::Damage;
+
+	//词条数值（小数表示百分比，0.1 = +10%）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Affix")
+	float Value = 0.f;
+
+	//词条档位
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Affix")
+	int32 Tier = 1;
+};
+
 USTRUCT(BlueprintType)
 struct FGlyphSpawnActorContext
 {
@@ -263,11 +292,31 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly,Category = "C|Glyph")
 	FName GlyphName = FName("Base");
 
+	//稳定标识：存档/图鉴/唯一性使用；发布后不改名
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Glyph")
+	FName GlyphID;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Glyph")
 	EGlyphAttribute GlyphAttribute = EGlyphAttribute::None;
 
+	//等级上限
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Glyph")
+	int32 MaxLevel = 3;
+
+	//当前等级（实例状态）
+	UPROPERTY(BlueprintReadOnly, Category = "C|Glyph")
+	int32 CurrentLevel = 1;
+
+	//词条（实例状态，Demo 每枚 1 条）
+	UPROPERTY(BlueprintReadOnly, Category = "C|Glyph")
+	TArray<FGlyphAffix> Affixes;
+
 	UPROPERTY(BlueprintReadOnly, Category = "C|Glyph")
 	EGlyphType GlyphType = EGlyphType::None;
+
+	//GlyphID 为空时回退 GlyphName（仅作迁移期兜底）
+	UFUNCTION(BlueprintPure, Category = "C|Glyph")
+	FName GetGlyphID() const;
 
 	UPROPERTY(BlueprintReadOnly, Category = "C|Ability")
 	TWeakObjectPtr<UGameplayAbility>OwningAbility;
@@ -345,3 +394,11 @@ public:
 private:
 	void InitializeActorByContext(AC_GlyphSpawnActor* Actor,const FGlyphSpawnActorContext& Context);
 };
+
+//D0-3：唯一装配入口。当前接基础配置 → 等级缩放 → 变位预处理；词条应用与钳制在 D2 接入。
+GLYPH_API FGlyphConfigurationContext BuildRunningContext(
+	const UC_GlyphBase* BaseGlyph,
+	const UC_GlyphBase* VariantGlyph,
+	EGlyphType SlotType,
+	int32 Level,
+	const TArray<FGlyphAffix>& Affixes);

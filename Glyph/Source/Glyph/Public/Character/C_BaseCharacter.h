@@ -24,7 +24,7 @@ public:
 
 	virtual UAttributeSet* GetAttributeSet()const;
 
-	UPROPERTY(BlueprintReadOnly)
+	UPROPERTY(VisibleAnywhere,BlueprintReadOnly)
 	TObjectPtr<UC_GlyphInventoryComponent>GlyphInventoryComponent;
 
 	UPROPERTY(BlueprintReadOnly)

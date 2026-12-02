@@ -13,7 +13,7 @@ UC_GlyphInventoryComponent::UC_GlyphInventoryComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 
-	GlyphInventory.Reserve(8);
+	GlyphInventory.Reserve(MaxGlyphInventorySize);
 	AttackSlot.Init(nullptr, 2);
 	SkillSlot.Init(nullptr, 2);
 	MoveSlot.Init(nullptr, 2);
@@ -21,10 +21,34 @@ UC_GlyphInventoryComponent::UC_GlyphInventoryComponent()
 
 UC_GlyphBase* UC_GlyphInventoryComponent::AddGlyph(TSubclassOf<UC_GlyphBase> GlyphClass)
 {
+	if (!GlyphClass) {
+		UE_LOG(LogGlyph, Warning, TEXT("AddGlyph rejected: GlyphClass is null"));
+		return nullptr;
+	}
+
+	//D0-4：满库直接拒绝，不改任何状态
+	if (GlyphInventory.Num() >= MaxGlyphInventorySize) {
+		UE_LOG(LogGlyph, Warning, TEXT("AddGlyph rejected: inventory full (%d/%d, Class=%s)"),
+			GlyphInventory.Num(), MaxGlyphInventorySize, *GetNameSafe(GlyphClass.Get()));
+		return nullptr;
+	}
+
+	//D0-4：按 GlyphID 查重；ID 未填时 GetGlyphID 回退 GlyphName
+	const UC_GlyphBase* DefaultGlyph = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+	if (!IsValid(DefaultGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("AddGlyph rejected: failed to get default object (Class=%s)"), *GetNameSafe(GlyphClass.Get()));
+		return nullptr;
+	}
+	const FName NewGlyphID = DefaultGlyph->GetGlyphID();
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory) {
+		if (IsValid(Glyph) && Glyph->GetGlyphID() == NewGlyphID) {
+			UE_LOG(LogGlyph, Warning, TEXT("AddGlyph rejected: duplicate GlyphID %s"), *NewGlyphID.ToString());
+			return nullptr;
+		}
+	}
+
 	UC_GlyphBase* NewGlyph = CreateGlyphInstance(GlyphClass);
 	if (!NewGlyph)return nullptr;
-
-	//Mvp阶段只有8个刻印，暂不处理超出库存和重复获取的情况
 
 	GlyphInventory.Add((NewGlyph));
 	OnGlyphInventoryChange.Broadcast(true, NewGlyph->GlyphName);
@@ -34,6 +58,11 @@ UC_GlyphBase* UC_GlyphInventoryComponent::AddGlyph(TSubclassOf<UC_GlyphBase> Gly
 void UC_GlyphInventoryComponent::RemoveGlyph(UC_GlyphBase* TargetGlyph)
 {
 	if (!TargetGlyph || !IsValid(TargetGlyph))return;
+	//D0-4：只允许移除库容内的刻印，避免误清空其 GlyphType 指向的槽位
+	if (!GlyphInventory.Contains(TargetGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("RemoveGlyph rejected: %s is not in inventory"), *TargetGlyph->GetGlyphID().ToString());
+		return;
+	}
 
 	UnbindGlyph();
 
@@ -129,37 +158,34 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	case EGlyphType::AttackBase:
 		if (AttackSlot[0].IsValid())BaseGlyph = AttackSlot[0].Get();
 		if (AttackSlot[1].IsValid())VariantGlyph = AttackSlot[1].Get();
-		if (BaseGlyph == nullptr)return false;
-		RunningContext = BaseGlyph->AttackConfiguration;
 		break;
 	case EGlyphType::SkillBase:
 		if (SkillSlot[0].IsValid())BaseGlyph = SkillSlot[0].Get();
 		if (SkillSlot[1].IsValid())VariantGlyph = SkillSlot[1].Get();
-		if (BaseGlyph == nullptr)return false;
-		RunningContext = BaseGlyph->SkillConfiguration;
 		break;
 	case EGlyphType::MoveBase:
 		if (MoveSlot[0].IsValid())BaseGlyph = MoveSlot[0].Get();
 		if (MoveSlot[1].IsValid())VariantGlyph = MoveSlot[1].Get();
-		if (BaseGlyph == nullptr)return false;
-		RunningContext = BaseGlyph->MoveConfiguration;
 		break;
 	default:
 		return false;
 	}
 
-	//预处理
+	//D0-5：仅当本位/变位都为空时回退默认刻印；技能空槽或孤立变位保持失败
+	if (BaseGlyph == nullptr) {
+		if (VariantGlyph != nullptr || SlotType == EGlyphType::SkillBase)return false;
+		BaseGlyph = GetOrCreateDefaultGlyph(SlotType);
+		if (BaseGlyph == nullptr)return false;
+	}
+
+	//D0-3：统一装配入口；变位 OwningAbility 必须在预处理前赋值
 	if (VariantGlyph != nullptr) {
 		VariantGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
-		RunningContext = VariantGlyph->PreProcessContext(SlotType,RunningContext);
-		VariantGlyph->PreActivate();
-		/*FString LogMsg = FString::Printf(TEXT("Base:%s Variant:%s"), *BaseGlyph->GlyphName.ToString(), *VariantGlyph->GlyphName.ToString());
-		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 10.0f, FColor::Green, LogMsg);*/
 	}
-	/*else {
-		FString LogMsg = FString::Printf(TEXT("Base:%s Variant:NULL"), *BaseGlyph->GlyphName.ToString());
-		if (GEngine) GEngine->AddOnScreenDebugMessage(-1, 10.0f, FColor::Green, LogMsg);
-	}*/
+	RunningContext = BuildRunningContext(BaseGlyph, VariantGlyph, SlotType, BaseGlyph->CurrentLevel, BaseGlyph->Affixes);
+	if (VariantGlyph != nullptr) {
+		VariantGlyph->PreActivate();
+	}
 
 	BaseGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
 	BaseGlyph->RunningConfiguration = RunningContext;
@@ -243,6 +269,32 @@ UC_GlyphBase* UC_GlyphInventoryComponent::CreateGlyphInstance(TSubclassOf<UC_Gly
 	UC_GlyphBase* Glyph = NewObject<UC_GlyphBase>(this, GlyphClass);
 	if (!IsValid(Glyph))return nullptr;
 	return Glyph;
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::GetOrCreateDefaultGlyph(EGlyphType SlotType)
+{
+	if (SlotType != EGlyphType::AttackBase && SlotType != EGlyphType::MoveBase)return nullptr;
+
+	//D0-5：普攻/位移各缓存一个实例，创建后不随槽位变化销毁
+	TObjectPtr<UC_GlyphBase>* CachedGlyph = (SlotType == EGlyphType::AttackBase) ? &DefaultAttackGlyph : &DefaultMoveGlyph;
+	if (IsValid(*CachedGlyph))return *CachedGlyph;
+
+	if (!DefaultGlyphClass) {
+		UE_LOG(LogGlyph, Warning, TEXT("Default glyph unavailable: DefaultGlyphClass is not set (SlotType=%d)"), static_cast<int32>(SlotType));
+		return nullptr;
+	}
+
+	UC_GlyphBase* NewGlyph = CreateGlyphInstance(DefaultGlyphClass);
+	if (!IsValid(NewGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("Default glyph unavailable: failed to create instance (Class=%s)"), *GetNameSafe(DefaultGlyphClass.Get()));
+		return nullptr;
+	}
+
+	NewGlyph->GlyphType = SlotType;
+	NewGlyph->CurrentLevel = 1;
+	*CachedGlyph = NewGlyph;
+	UE_LOG(LogGlyph, Verbose, TEXT("Default glyph created: SlotType=%d Class=%s"), static_cast<int32>(SlotType), *GetNameSafe(DefaultGlyphClass.Get()));
+	return NewGlyph;
 }
 
 void UC_GlyphInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)

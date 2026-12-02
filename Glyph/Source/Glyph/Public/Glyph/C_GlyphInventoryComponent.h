@@ -17,8 +17,15 @@ class GLYPH_API UC_GlyphInventoryComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
-public:	
+public:
 	UC_GlyphInventoryComponent();
+
+	//库容固定 8 格
+	static constexpr int32 MaxGlyphInventorySize = 8;
+
+	//空普攻/位移回退用的默认刻印类（不占库容、不显示在库存）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|GlyphInventory")
+	TSubclassOf<UC_GlyphBase> DefaultGlyphClass;
 
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	UC_GlyphBase* AddGlyph(TSubclassOf<UC_GlyphBase> GlyphClass);
@@ -58,6 +65,15 @@ protected:
 private:
 	UPROPERTY()
 	TArray<TObjectPtr<UC_GlyphBase>>GlyphInventory;
+
+	//D0-5：默认刻印按功能槽缓存，避免普攻/位移共享运行状态
+	UPROPERTY()
+	TObjectPtr<UC_GlyphBase> DefaultAttackGlyph;
+
+	UPROPERTY()
+	TObjectPtr<UC_GlyphBase> DefaultMoveGlyph;
+
+	UC_GlyphBase* GetOrCreateDefaultGlyph(EGlyphType SlotType);
 
 	TArray<TWeakObjectPtr<UC_GlyphBase>>AttackSlot;
 
