@@ -10,7 +10,6 @@
 AC_BaseCharacter::AC_BaseCharacter()
 {
 	PrimaryActorTick.bCanEverTick = false;
-	GlyphInventoryComponent = CreateDefaultSubobject<UC_GlyphInventoryComponent>("GlyphInventoryComponent");
 	TravelEventComponent = CreateDefaultSubobject<UC_TravelEventComponent>("TravelEventComponent");
 }
 

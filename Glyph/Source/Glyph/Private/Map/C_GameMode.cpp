@@ -2,8 +2,10 @@
 
 
 #include "Map/C_GameMode.h"
-#include "Enemy//C_EnemyCharacter.h"
+#include "Enemy/C_EnemyBase.h"
+#include "Enemy/C_EnemyCharacter.h"
 #include "Map/C_GameState.h"
+#include "GlyphLog.h"
 
 void AC_GameMode::BeginPlay()
 {
@@ -15,15 +17,26 @@ AC_EnemyCharacter* AC_GameMode::SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorC
 {
     UWorld* World = GetWorld();
     AC_EnemyCharacter* Actor = nullptr;
-    if (!IsValid(World))return Actor;
+    if (!IsValid(World)) {
+        UE_LOG(LogGlyph, Warning, TEXT("SpawnEnemy rejected: world is invalid"));
+        return Actor;
+    }
 
-    if (!IsValid(ActorClass))return Actor;
+    if (!IsValid(ActorClass)) {
+        UE_LOG(LogGlyph, Warning, TEXT("SpawnEnemy rejected: actor class is null"));
+        return Actor;
+    }
     Actor = World->SpawnActor<AC_EnemyCharacter>(ActorClass, Location,FRotator(0.f,0.f,0.f));
-    if (!IsValid(Actor))return Actor;
+    if (!IsValid(Actor)) {
+        UE_LOG(LogGlyph, Warning, TEXT("SpawnEnemy rejected: spawn failed (Class=%s)"), *GetNameSafe(ActorClass.Get()));
+        return Actor;
+    }
 
     //M-01：所有生成路径统一登记，保证 GetEnemyCount 准确
     if (GetEnemyCount() == 0)bWaveFinishedBroadcast = false;
-    Enemys.AddUnique(MakeWeakObjectPtr(Actor));
+    Enemys.AddUnique(MakeWeakObjectPtr<AC_EnemyBase>(Actor));
+    UE_LOG(LogGlyph, Log, TEXT("Enemy spawned: Class=%s Location=%s registered=%d"),
+        *GetNameSafe(ActorClass.Get()), *Location.ToCompactString(), GetEnemyCount());
 
     if (Values.Num() == 0) return Actor;
 
@@ -63,28 +76,34 @@ void AC_GameMode::SpawnPheromone(FVector Location, UClass* MarkedGlyphClass)
     AC_GameState* GS = Cast<AC_GameState>(World->GetGameState());
     if (!IsValid(GS))return;
 	GS->AddPheromone(Pheromone);
+
+    UE_LOG(LogGlyph, Verbose, TEXT("Pheromone spawned: Source=%s Location=%s"),
+        *GetNameSafe(MarkedGlyphClass), *Location.ToCompactString());
 }
 
 int32 AC_GameMode::GetEnemyCount() const
 {
     int32 Count = 0;
-    for (const TWeakObjectPtr<AC_EnemyCharacter>& Enemy : Enemys)
+    for (const TWeakObjectPtr<AC_EnemyBase>& Enemy : Enemys)
     {
         if (Enemy.IsValid())Count++;
     }
     return Count;
 }
 
-void AC_GameMode::RemoveEnemy(AC_EnemyCharacter* Enemy)
+void AC_GameMode::RemoveEnemy(AC_EnemyBase* Enemy)
 {
     if (!IsValid(Enemy))return;
     Enemys.Remove(Enemy);
-    Enemys.RemoveAll([](const TWeakObjectPtr<AC_EnemyCharacter>& Entry) { return !Entry.IsValid(); });
+    Enemys.RemoveAll([](const TWeakObjectPtr<AC_EnemyBase>& Entry) { return !Entry.IsValid(); });
+
+    UE_LOG(LogGlyph, Verbose, TEXT("Enemy removed: %s remaining=%d"), *GetNameSafe(Enemy), GetEnemyCount());
 
     //M-20：每个阶段只广播一次波次完成
     if (GetEnemyCount() == 0 && !bWaveFinishedBroadcast)
     {
         bWaveFinishedBroadcast = true;
+        UE_LOG(LogGlyph, Log, TEXT("Wave finished: all enemies cleared"));
         BP_WaveFinished();
     }
 }

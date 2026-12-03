@@ -1,0 +1,451 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#include "CoreMinimal.h"
+#include "HAL/IConsoleManager.h"
+#include "Algo/Sort.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
+#include "UObject/UObjectIterator.h"
+#include "Glyph/C_GlyphBase.h"
+#include "Glyph/C_GlyphInventoryComponent.h"
+#include "Enemy/C_EnemyBase.h"
+#include "GlyphLog.h"
+
+//D0-6：调试控制台命令，仅非 Shipping 构建注册；玩法逻辑不依赖本文件
+#if !UE_BUILD_SHIPPING
+
+namespace GlyphDebugCommands
+{
+	constexpr float MessageDuration = 8.f;
+
+	void Report(const FString& Message, bool bSuccess)
+	{
+		if (bSuccess)
+		{
+			UE_LOG(LogGlyph, Log, TEXT("%s"), *Message);
+		}
+		else
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("%s"), *Message);
+		}
+
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, MessageDuration, bSuccess ? FColor::Green : FColor::Yellow, Message);
+		}
+	}
+
+	UC_GlyphInventoryComponent* GetPlayerInventory(UWorld* World)
+	{
+		if (!IsValid(World))return nullptr;
+
+		APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0);
+		if (!IsValid(PlayerPawn))return nullptr;
+
+		return PlayerPawn->FindComponentByClass<UC_GlyphInventoryComponent>();
+	}
+
+	//可用的刻印类：UC_GlyphBase 子类，排除抽象/废弃/被替换的类
+	bool IsGlyphClass(const UClass* Class)
+	{
+		return IsValid(Class)
+			&& Class != UC_GlyphBase::StaticClass()
+			&& Class->IsChildOf(UC_GlyphBase::StaticClass())
+			&& !Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists);
+	}
+
+	//可收集内容：有稳定 ID 与元素；排除模板刻印（Base）与默认回退刻印（无元素）
+	bool IsCollectibleGlyphClass(UClass* Class)
+	{
+		if (!IsGlyphClass(Class))return false;
+
+		const UC_GlyphBase* DefaultObject = Class->GetDefaultObject<UC_GlyphBase>();
+		if (!IsValid(DefaultObject))return false;
+
+		const FName GlyphID = DefaultObject->GetGlyphID();
+		return !GlyphID.IsNone()
+			&& GlyphID != FName(TEXT("Base"))
+			&& DefaultObject->GlyphAttribute != EGlyphAttribute::None;
+	}
+
+	UClass* FindGlyphClassByName(const FString& Query)
+	{
+		for (TObjectIterator<UClass> It; It; ++It)
+		{
+			UClass* Class = *It;
+			if (!IsGlyphClass(Class))continue;
+
+			const UC_GlyphBase* DefaultObject = Class->GetDefaultObject<UC_GlyphBase>();
+			if (!IsValid(DefaultObject))continue;
+
+			const FString GlyphID = DefaultObject->GetGlyphID().ToString();
+			const FString DisplayName = DefaultObject->GlyphName.ToString();
+			const FString ClassName = Class->GetName();
+
+			if (GlyphID.Equals(Query, ESearchCase::IgnoreCase)
+				|| DisplayName.Equals(Query, ESearchCase::IgnoreCase)
+				|| ClassName.Equals(Query, ESearchCase::IgnoreCase)
+				|| ClassName.Equals(Query + TEXT("_C"), ESearchCase::IgnoreCase))
+			{
+				return Class;
+			}
+		}
+		return nullptr;
+	}
+
+	void CollectCollectibleGlyphClasses(TArray<UClass*>& OutClasses)
+	{
+		OutClasses.Reset();
+		for (TObjectIterator<UClass> It; It; ++It)
+		{
+			UClass* Class = *It;
+			if (IsCollectibleGlyphClass(Class))OutClasses.Add(Class);
+		}
+
+		//按 GlyphID 排序，保证 GrantAll/校验输出顺序稳定
+		Algo::SortBy(OutClasses, [](UClass* Class)
+		{
+			const UC_GlyphBase* DefaultObject = Class->GetDefaultObject<UC_GlyphBase>();
+			return IsValid(DefaultObject) ? DefaultObject->GetGlyphID().ToString() : FString();
+		});
+	}
+
+	void HandleGrant(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.Grant: player inventory not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Grant <GlyphID|GlyphName|ClassName>"), false);
+			return;
+		}
+
+		UClass* GlyphClass = FindGlyphClassByName(Args[0]);
+		if (!IsValid(GlyphClass))
+		{
+			Report(FString::Printf(TEXT("Glyph.Grant: glyph '%s' not found among loaded glyph classes"), *Args[0]), false);
+			return;
+		}
+
+		UC_GlyphBase* Glyph = Inventory->AddGlyph(GlyphClass);
+		if (IsValid(Glyph))
+		{
+			Report(FString::Printf(TEXT("Glyph.Grant: added %s (%d/%d)"),
+				*Glyph->GetGlyphID().ToString(), Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize), true);
+		}
+		else
+		{
+			Report(FString::Printf(TEXT("Glyph.Grant: failed to add '%s' (inventory full or duplicate)"), *Args[0]), false);
+		}
+	}
+
+	void HandleGrantAll(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.GrantAll: player inventory not found"), false);
+			return;
+		}
+
+		TArray<UClass*> GlyphClasses;
+		CollectCollectibleGlyphClasses(GlyphClasses);
+
+		if (GlyphClasses.Num() == 0)
+		{
+			Report(TEXT("Glyph.GrantAll: no loaded collectible glyph classes"), false);
+			return;
+		}
+
+		int32 AddedCount = 0;
+		TArray<FString> SkippedIDs;
+		for (UClass* GlyphClass : GlyphClasses)
+		{
+			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+			const FString GlyphID = IsValid(DefaultObject) ? DefaultObject->GetGlyphID().ToString() : TEXT("Invalid");
+
+			if (IsValid(Inventory->AddGlyph(GlyphClass)))AddedCount++;
+			else SkippedIDs.Add(GlyphID);
+		}
+
+		Report(FString::Printf(TEXT("Glyph.GrantAll: added %d/%d (%d/%d), skipped [%s]"),
+			AddedCount, GlyphClasses.Num(), Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize,
+			*FString::Join(SkippedIDs, TEXT(", "))), AddedCount > 0 || SkippedIDs.Num() < GlyphClasses.Num());
+	}
+
+	void HandleReset(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.Reset: player inventory not found"), false);
+			return;
+		}
+
+		const int32 RemovedCount = Inventory->GetGlyphCount();
+		Inventory->RemoveAllGlyph();
+		Report(FString::Printf(TEXT("Glyph.Reset: removed %d glyphs"), RemovedCount), true);
+	}
+
+	void HandleKillAll(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.KillAll: world is invalid"), false);
+			return;
+		}
+
+		TArray<AC_EnemyBase*> Enemies;
+		for (TActorIterator<AC_EnemyBase> It(World); It; ++It)
+		{
+			if (IsValid(*It))Enemies.Add(*It);
+		}
+
+		for (AC_EnemyBase* Enemy : Enemies)
+		{
+			Enemy->HandleDeath(nullptr);
+		}
+
+		Report(FString::Printf(TEXT("Glyph.KillAll: killed %d enemies (no pheromone source)"), Enemies.Num()), true);
+	}
+
+	void HandleSeed(const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Seed <int>"), false);
+			return;
+		}
+
+		const int32 Seed = FCString::Atoi(*Args[0]);
+		FMath::RandInit(Seed);
+		Report(FString::Printf(TEXT("Glyph.Seed: FMath random seeded with %d (FRandomStream migration in D1/D2)"), Seed), true);
+	}
+
+	void HandlePhase(const TArray<FString>& Args, UWorld* World)
+	{
+		const FString RequestedPhase = Args.Num() > 0 ? Args[0] : TEXT("<none>");
+		Report(FString::Printf(TEXT("Glyph.Phase: phase flow is not implemented yet (D1); requested=%s"), *RequestedPhase), false);
+	}
+
+	void HandleSkip(const TArray<FString>& Args, UWorld* World)
+	{
+		Report(TEXT("Glyph.Skip: no active transition to skip (D1)"), false);
+	}
+
+	void HandleUnlockAll(const TArray<FString>& Args, UWorld* World)
+	{
+		Report(TEXT("Glyph.UnlockAll: resonance/initial pool is not implemented yet (D2)"), false);
+	}
+
+	void HandleValidate(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			UE_LOG(LogGlyph, Error, TEXT("Glyph.Validate: player inventory not found"));
+			if (GEngine)GEngine->AddOnScreenDebugMessage(-1, MessageDuration, FColor::Red, TEXT("Glyph.Validate: FAIL - player inventory not found"));
+			return;
+		}
+
+		int32 ErrorCount = 0;
+		int32 WarningCount = 0;
+
+		auto ValidateError = [&ErrorCount](const FString& Message)
+		{
+			ErrorCount++;
+			UE_LOG(LogGlyph, Error, TEXT("Glyph.Validate: %s"), *Message);
+		};
+		auto ValidateWarning = [&WarningCount](const FString& Message)
+		{
+			WarningCount++;
+			UE_LOG(LogGlyph, Warning, TEXT("Glyph.Validate: %s"), *Message);
+		};
+
+		const int32 GlyphCount = Inventory->GetGlyphCount();
+		if (GlyphCount > UC_GlyphInventoryComponent::MaxGlyphInventorySize)
+		{
+			ValidateError(FString::Printf(TEXT("inventory exceeds capacity: %d/%d"), GlyphCount, UC_GlyphInventoryComponent::MaxGlyphInventorySize));
+		}
+
+		//库容与槽位不变量
+		TSet<FName> InventoryGlyphIDs;
+		TSet<UC_GlyphBase*> InventoryGlyphs;
+		for (int32 Index = 0; Index < GlyphCount; ++Index)
+		{
+			UC_GlyphBase* Glyph = Inventory->GetGlyph(Index);
+			if (!IsValid(Glyph))
+			{
+				ValidateError(FString::Printf(TEXT("inventory[%d] is invalid"), Index));
+				continue;
+			}
+
+			if (InventoryGlyphs.Contains(Glyph))
+			{
+				ValidateError(FString::Printf(TEXT("inventory contains duplicate instance %s"), *Glyph->GetGlyphID().ToString()));
+			}
+			InventoryGlyphs.Add(Glyph);
+
+			const FName GlyphID = Glyph->GetGlyphID();
+			if (GlyphID.IsNone())
+			{
+				ValidateError(FString::Printf(TEXT("inventory[%d] has empty GlyphID and GlyphName"), Index));
+			}
+			else if (InventoryGlyphIDs.Contains(GlyphID))
+			{
+				ValidateError(FString::Printf(TEXT("duplicate GlyphID %s in inventory"), *GlyphID.ToString()));
+			}
+			else
+			{
+				InventoryGlyphIDs.Add(GlyphID);
+			}
+
+			if (Glyph->GlyphType != EGlyphType::None)
+			{
+				const int32 TypeValue = static_cast<int32>(Glyph->GlyphType);
+				if (TypeValue < static_cast<int32>(EGlyphType::AttackBase) || TypeValue > static_cast<int32>(EGlyphType::MoveVariant))
+				{
+					ValidateError(FString::Printf(TEXT("%s has invalid GlyphType %d"), *GlyphID.ToString(), TypeValue));
+				}
+				else if (Inventory->GetSlotContent(Glyph->GlyphType) != Glyph)
+				{
+					ValidateError(FString::Printf(TEXT("%s claims a slot that holds a different glyph"), *GlyphID.ToString()));
+				}
+			}
+		}
+
+		const EGlyphType SlotTypes[] = {
+			EGlyphType::AttackBase, EGlyphType::AttackVariant,
+			EGlyphType::SkillBase, EGlyphType::SkillVariant,
+			EGlyphType::MoveBase, EGlyphType::MoveVariant
+		};
+		TSet<UC_GlyphBase*> SlotGlyphs;
+		for (EGlyphType SlotType : SlotTypes)
+		{
+			UC_GlyphBase* Content = Inventory->GetSlotContent(SlotType);
+			if (!IsValid(Content))continue;
+
+			if (!InventoryGlyphs.Contains(Content))
+			{
+				ValidateError(FString::Printf(TEXT("slot %d holds a glyph that is not in inventory"), static_cast<int32>(SlotType)));
+			}
+			if (SlotGlyphs.Contains(Content))
+			{
+				ValidateError(FString::Printf(TEXT("%s occupies multiple slots"), *Content->GetGlyphID().ToString()));
+			}
+			SlotGlyphs.Add(Content);
+
+			if (Content->GlyphType != SlotType)
+			{
+				ValidateError(FString::Printf(TEXT("slot %d holds %s whose GlyphType is %d"),
+					static_cast<int32>(SlotType), *Content->GetGlyphID().ToString(), static_cast<int32>(Content->GlyphType)));
+			}
+		}
+
+		if (!IsValid(Inventory->DefaultGlyphClass.Get()))
+		{
+			ValidateWarning(TEXT("DefaultGlyphClass is not configured; empty attack/move slots cannot fall back"));
+		}
+
+		//刻印定义检查：为 D0-2 的 8 枚 BP 填 ID 提供检查手段
+		TArray<UClass*> CollectibleClasses;
+		CollectCollectibleGlyphClasses(CollectibleClasses);
+
+		int32 MissingIDCount = 0;
+		TSet<FName> DefinitionGlyphIDs;
+		for (UClass* GlyphClass : CollectibleClasses)
+		{
+			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+			if (!IsValid(DefaultObject))continue;
+
+			if (DefaultObject->GlyphID.IsNone())
+			{
+				MissingIDCount++;
+				ValidateWarning(FString::Printf(TEXT("glyph class %s has no GlyphID; falling back to GlyphName '%s'"),
+					*GlyphClass->GetName(), *DefaultObject->GlyphName.ToString()));
+			}
+
+			const FName DefinitionGlyphID = DefaultObject->GetGlyphID();
+			if (DefinitionGlyphIDs.Contains(DefinitionGlyphID))
+			{
+				ValidateWarning(FString::Printf(TEXT("duplicate glyph definition ID %s (%s)"),
+					*DefinitionGlyphID.ToString(), *GlyphClass->GetName()));
+			}
+			else
+			{
+				DefinitionGlyphIDs.Add(DefinitionGlyphID);
+			}
+		}
+
+		if (CollectibleClasses.Num() == 0)
+		{
+			ValidateWarning(TEXT("no loaded collectible glyph classes (element != None); assets may not be loaded in this session"));
+		}
+
+		const FString Summary = FString::Printf(TEXT("Glyph.Validate: %s (inventory=%d/%d, loadedGlyphs=%d, missingGlyphID=%d, errors=%d, warnings=%d)"),
+			ErrorCount == 0 ? TEXT("PASS") : TEXT("FAIL"),
+			GlyphCount, UC_GlyphInventoryComponent::MaxGlyphInventorySize,
+			CollectibleClasses.Num(), MissingIDCount, ErrorCount, WarningCount);
+
+		UE_LOG(LogGlyph, Log, TEXT("%s"), *Summary);
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 10.f, ErrorCount == 0 ? FColor::Green : FColor::Red, Summary);
+		}
+	}
+}
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphGrantCommand(
+	TEXT("Glyph.Grant"),
+	TEXT("Grant one glyph to the player inventory. Usage: Glyph.Grant <GlyphID|GlyphName|ClassName>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleGrant));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphGrantAllCommand(
+	TEXT("Glyph.GrantAll"),
+	TEXT("Grant every loaded collectible glyph to the player inventory."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleGrantAll));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphResetCommand(
+	TEXT("Glyph.Reset"),
+	TEXT("Remove all glyphs from the player inventory."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleReset));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphKillAllCommand(
+	TEXT("Glyph.KillAll"),
+	TEXT("Kill all enemies without a pheromone source."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleKillAll));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphSeedCommand(
+	TEXT("Glyph.Seed"),
+	TEXT("Seed FMath random for reproducible runs. Usage: Glyph.Seed <int>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSeed));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphPhaseCommand(
+	TEXT("Glyph.Phase"),
+	TEXT("Placeholder: force game phase (available in D1). Usage: Glyph.Phase <Phase>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePhase));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphSkipCommand(
+	TEXT("Glyph.Skip"),
+	TEXT("Placeholder: skip the current transition (available in D1)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSkip));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphUnlockAllCommand(
+	TEXT("Glyph.UnlockAll"),
+	TEXT("Placeholder: unlock all initial pool options (available in D2)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleUnlockAll));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphValidateCommand(
+	TEXT("Glyph.Validate"),
+	TEXT("Validate inventory/slot invariants and loaded glyph definitions."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleValidate));
+
+#endif // !UE_BUILD_SHIPPING

@@ -24,6 +24,7 @@ public:
 
 	virtual UAttributeSet* GetAttributeSet()const;
 
+	//D1-1：库存组件不在基类无条件创建；玩家与刻印怪各自创建，小怪为空
 	UPROPERTY(VisibleAnywhere,BlueprintReadOnly)
 	TObjectPtr<UC_GlyphInventoryComponent>GlyphInventoryComponent;
 

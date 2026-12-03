@@ -11,6 +11,9 @@
 
 AC_PlayerCharacter::AC_PlayerCharacter()
 {
+	//D1-1：库存组件从基类移出，玩家显式创建
+	GlyphInventoryComponent = CreateDefaultSubobject<UC_GlyphInventoryComponent>("GlyphInventoryComponent");
+
 	UIComponent = CreateDefaultSubobject<UC_UIComponent>("UIComponent");
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>("CameraBoom");

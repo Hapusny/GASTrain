@@ -9,6 +9,23 @@
 #include "Ability/C_GameplayAbility.h"
 #include "GlyphLog.h"
 
+namespace
+{
+	FString GlyphTypeToString(EGlyphType Type)
+	{
+		switch (Type)
+		{
+		case EGlyphType::AttackBase:    return TEXT("AttackBase");
+		case EGlyphType::AttackVariant: return TEXT("AttackVariant");
+		case EGlyphType::SkillBase:     return TEXT("SkillBase");
+		case EGlyphType::SkillVariant:  return TEXT("SkillVariant");
+		case EGlyphType::MoveBase:      return TEXT("MoveBase");
+		case EGlyphType::MoveVariant:   return TEXT("MoveVariant");
+		default:                        return TEXT("None");
+		}
+	}
+}
+
 UC_GlyphInventoryComponent::UC_GlyphInventoryComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -51,6 +68,8 @@ UC_GlyphBase* UC_GlyphInventoryComponent::AddGlyph(TSubclassOf<UC_GlyphBase> Gly
 	if (!NewGlyph)return nullptr;
 
 	GlyphInventory.Add((NewGlyph));
+	UE_LOG(LogGlyph, Log, TEXT("Glyph added: ID=%s Class=%s (%d/%d)"),
+		*NewGlyph->GetGlyphID().ToString(), *GetNameSafe(GlyphClass.Get()), GlyphInventory.Num(), MaxGlyphInventorySize);
 	OnGlyphInventoryChange.Broadcast(true, NewGlyph->GlyphName);
 	return NewGlyph;
 }
@@ -73,6 +92,8 @@ void UC_GlyphInventoryComponent::RemoveGlyph(UC_GlyphBase* TargetGlyph)
 	BindGlyph();
 
 	if (GlyphInventory.RemoveSingle(TargetGlyph)) {
+		UE_LOG(LogGlyph, Log, TEXT("Glyph removed: ID=%s (%d/%d)"),
+			*TargetGlyph->GetGlyphID().ToString(), GlyphInventory.Num(), MaxGlyphInventorySize);
 		if(IsValid(TargetGlyph))OnGlyphInventoryChange.Broadcast(false, TargetGlyph->GlyphName);
 		if (IsValid(TargetGlyph))TargetGlyph->MarkAsGarbage();
 	}
@@ -91,6 +112,7 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 		return;
 	}
 	if (TargetType == TargetGlyph->GlyphType)return;
+	const EGlyphType OldType = TargetGlyph->GlyphType;
 
 	UnbindGlyph();
 
@@ -107,6 +129,9 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 	SlotContent(2, TargetType, TargetGlyph);
 	OnGlyphTypeChange.Broadcast(TargetType, TargetGlyph->GlyphName, TargetGlyph->GlyphType);
 	TargetGlyph->GlyphType = TargetType;
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph slot changed: ID=%s %s -> %s"),
+		*TargetGlyph->GetGlyphID().ToString(), *GlyphTypeToString(OldType), *GlyphTypeToString(TargetType));
 
 	BindGlyph();
 }
@@ -139,6 +164,8 @@ void UC_GlyphInventoryComponent::RemoveAllGlyph()
 		if (OldType != EGlyphType::None)OnGlyphTypeChange.Broadcast(EGlyphType::None, Glyph->GlyphName, OldType);
 		Glyph->MarkAsGarbage();
 	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph inventory cleared: %d glyphs removed"), RemovedGlyphs.Num());
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::NameToGlyph(FName Name)
@@ -172,10 +199,12 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	}
 
 	//D0-5：仅当本位/变位都为空时回退默认刻印；技能空槽或孤立变位保持失败
+	bool bUsingDefaultGlyph = false;
 	if (BaseGlyph == nullptr) {
 		if (VariantGlyph != nullptr || SlotType == EGlyphType::SkillBase)return false;
 		BaseGlyph = GetOrCreateDefaultGlyph(SlotType);
 		if (BaseGlyph == nullptr)return false;
+		bUsingDefaultGlyph = true;
 	}
 
 	//D0-3：统一装配入口；变位 OwningAbility 必须在预处理前赋值
@@ -183,6 +212,11 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 		VariantGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
 	}
 	RunningContext = BuildRunningContext(BaseGlyph, VariantGlyph, SlotType, BaseGlyph->CurrentLevel, BaseGlyph->Affixes);
+
+	const FString VariantID = VariantGlyph ? VariantGlyph->GetGlyphID().ToString() : TEXT("None");
+	UE_LOG(LogGlyph, Verbose, TEXT("ActivateSlotGlyph: Slot=%s Base=%s Variant=%s Default=%s"),
+		*GlyphTypeToString(SlotType), *BaseGlyph->GetGlyphID().ToString(), *VariantID,
+		bUsingDefaultGlyph ? TEXT("true") : TEXT("false"));
 	if (VariantGlyph != nullptr) {
 		VariantGlyph->PreActivate();
 	}
@@ -261,6 +295,17 @@ UC_GlyphBase* UC_GlyphInventoryComponent::GetSlotContent(EGlyphType Type)
 {
 	//M-06：移除调试屏显，只做一次查询
 	return SlotContent(0, Type);
+}
+
+int32 UC_GlyphInventoryComponent::GetGlyphCount() const
+{
+	return GlyphInventory.Num();
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::GetGlyph(int32 Index) const
+{
+	if (!GlyphInventory.IsValidIndex(Index))return nullptr;
+	return GlyphInventory[Index];
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::CreateGlyphInstance(TSubclassOf<UC_GlyphBase> GlyphClass)

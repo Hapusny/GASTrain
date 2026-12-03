@@ -7,6 +7,7 @@
 #include "C_Pheromone.h"
 #include "C_GameMode.generated.h"
 
+class AC_EnemyBase;
 class AC_EnemyCharacter;
 
 /**
@@ -34,13 +35,14 @@ public:
 	int32 GetEnemyCount()const;
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
-	void RemoveEnemy(AC_EnemyCharacter* Enemy);
+	void RemoveEnemy(AC_EnemyBase* Enemy);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|GameMode|Enemy")
 	void BP_WaveFinished();
 
 private:
-	TArray<TWeakObjectPtr<AC_EnemyCharacter>>Enemys;
+	//D1-1：计数覆盖小怪与刻印怪
+	TArray<TWeakObjectPtr<AC_EnemyBase>>Enemys;
 
 	//M-20：每个阶段只广播一次波次完成
 	bool bWaveFinishedBroadcast = false;

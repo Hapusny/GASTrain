@@ -57,6 +57,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	UC_GlyphBase* GetSlotContent(EGlyphType Type);
 
+	//D0-6：只读查询，供调试命令与后续 UI 使用
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	int32 GetGlyphCount() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	UC_GlyphBase* GetGlyph(int32 Index) const;
+
 protected:
 	UC_GlyphBase* CreateGlyphInstance(TSubclassOf<UC_GlyphBase> GlyphClass);
 
