@@ -4,32 +4,75 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "Map/C_GameFlow.h"
+#include "Map/C_PheromoneData.h"
 #include "C_Pheromone.h"
 #include "C_GameMode.generated.h"
 
 class AC_EnemyBase;
 class AC_EnemyCharacter;
+class AC_GlyphMonsterCharacter;
+class UC_GlyphBase;
 
 /**
- * 
+ *
  */
 UCLASS()
 class GLYPH_API AC_GameMode : public AGameModeBase
 {
 	GENERATED_BODY()
-	
+
 
 public:
+	AC_GameMode();
+
 	virtual void BeginPlay()override;
+
+	//D1-2：流程入口；bAutoStartFlow 为 true 时 BeginPlay 自动调用
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void StartFlow();
+
+	//D1-2：仅 BossTransition 可跳过
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	bool SkipTransition();
+
+	//D1-2：调试/跳阶段；None 表示重置流程状态（不清理世界敌人）
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void ForcePhase(EGamePhase NewPhase);
+
+	//D1-2：顿悟占位阶段结束；D2 接顿悟 UI 后由界面调用
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void CompleteEpiphany();
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	EGamePhase GetCurrentPhase() const { return CurrentPhase; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	int32 GetCurrentLayer() const { return CurrentLayer; }
+
+	//D1-2：阶段变化事件，供灯光/转场/黑场等 BP 表现使用
+	UFUNCTION(BlueprintImplementableEvent, Category = "C|GameMode|Flow")
+	void BP_PhaseChanged(EGamePhase OldPhase, EGamePhase NewPhase, int32 Layer);
+
+	//D1-2：流程配置检查，供 Glyph.Validate 使用
+	bool ValidateFlowConfig(TArray<FString>& OutWarnings) const;
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	AC_EnemyCharacter* SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorClass,FVector Location, TArray<float>Values, TMap<TSubclassOf<UC_GlyphBase>, float>GlyphPool);
 
+	//D1-3：不再生成死亡点 Actor；字段保留以兼容现有 BP 默认值，D4 清理
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Pheromone")
 	TSubclassOf<AC_Pheromone> PheromoneClass;
 
-	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Pheromone")
-	void SpawnPheromone(FVector Location, UClass* MarkedGlyphClass);
+	//D1-3：击杀归属；来源刻印元素有效时计入 GameState 账户
+	void AddPheromoneForKill(UClass* SourceGlyphClass);
+
+	//D1-3：Boss 波开始时吸收的快照，D1-4 用于生成 Boss
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|Pheromone")
+	FPheromoneData AbsorbedPheromone;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Pheromone")
+	FPheromoneData GetAbsorbedPheromone() const { return AbsorbedPheromone; }
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	int32 GetEnemyCount()const;
@@ -40,10 +83,113 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|GameMode|Enemy")
 	void BP_WaveFinished();
 
+protected:
+	//D1-2：层配置；先放 1 条，后续扩到 5 层
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	TArray<FLayerConfig> LayerConfigs;
+
+	//D1-2：Boss 刻印怪类；D1-4 替换为信息素驱动生成
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	TSubclassOf<AC_GlyphMonsterCharacter> BossClass;
+
+	//D1-2：生成敌人用的刻印权重池，D1-4 的 Boss 抽取复用
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	TMap<TSubclassOf<UC_GlyphBase>, float> GlyphWeightPool;
+
+	//D1-2：小怪刻印数量权重；索引 i 对应 i+1 枚，默认全 6 枚
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	TArray<float> MobGlyphLevelWeights;
+
+	//D1-2：占位 Boss 刻印数量；D1-4 替换为体型/槽位驱动
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	int32 BossGlyphLevel = 6;
+
+	//D1-2：是否在 BeginPlay 自动开局
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	bool bAutoStartFlow = true;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
+	float LayerStartDelay = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
+	float BossTransitionDuration = 0.5f;
+
+	//D1-2：占位顿悟停留时间；<=0 时等待 CompleteEpiphany（D2）
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
+	float EpiphanyPlaceholderDuration = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
+	float FallDuration = 0.5f;
+
+	//D1-2：小怪环形生成的半径（以出生点/玩家为圆心）
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
+	float MobSpawnRingRadius = 800.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
+	float MobSpawnHeightOffset = 100.f;
+
+	//D1-2：Boss 相对流程原点的生成偏移
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
+	FVector BossSpawnOffset = FVector(1200.f, 0.f, 100.f);
+
+	//D1-3：每次击杀计入的信息素量
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Pheromone")
+	float PheromonePerKill = 1.f;
+
 private:
 	//D1-1：计数覆盖小怪与刻印怪
 	TArray<TWeakObjectPtr<AC_EnemyBase>>Enemys;
 
+	//D1-2：本波小怪与 Boss 分别跟踪，用于阶段推进
+	TArray<TWeakObjectPtr<AC_EnemyBase>> WaveEnemies;
+
+	TWeakObjectPtr<AC_EnemyBase> BossEnemy;
+
+	int32 WaveSpawnedCount = 0;
+
+	EGamePhase CurrentPhase = EGamePhase::None;
+
+	int32 CurrentLayer = 1;
+
+	FTimerHandle PhaseTimer;
+
+	FVector FlowOrigin = FVector::ZeroVector;
+
 	//M-20：每个阶段只广播一次波次完成
 	bool bWaveFinishedBroadcast = false;
+
+	void SetPhase(EGamePhase NewPhase);
+
+	void EnterPhase(EGamePhase NewPhase);
+
+	void ClearPhaseTimer();
+
+	void SchedulePhase(EGamePhase NextPhase, float Delay);
+
+	void ResetWaveTracking();
+
+	void SpawnMobWave();
+
+	void SpawnBoss();
+
+	//D1-3：Boss 波开始吸收层内信息素并保存快照
+	void AbsorbPheromoneForBoss();
+
+	AC_EnemyBase* SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, FVector Location, float HealthScale, bool bBoss);
+
+	TSubclassOf<AC_EnemyBase> PickMobClass(const FLayerConfig& Config) const;
+
+	int32 RollMobGlyphLevel() const;
+
+	FVector GetFlowOrigin() const;
+
+	const FLayerConfig* GetLayerConfig() const;
+
+	int32 GetLayerCount() const;
+
+	int32 GetAliveWaveEnemyCount() const;
+
+	void HandleMobWaveCleared();
+
+	void SyncGameState();
 };

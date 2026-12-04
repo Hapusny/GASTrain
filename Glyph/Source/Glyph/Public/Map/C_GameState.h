@@ -4,28 +4,59 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameStateBase.h"
-#include "C_Pheromone.h"
+#include "Map/C_GameFlow.h"
+#include "Map/C_PheromoneData.h"
 #include "C_GameState.generated.h"
 
 /**
- * 
+ *
  */
 UCLASS()
 class GLYPH_API AC_GameState : public AGameStateBase
 {
 	GENERATED_BODY()
-	
-public:
-	void AddPheromone(AC_Pheromone* Pheromone);
 
-	void RemovePheromone(AC_Pheromone* Pheromone);
+public:
+	//D1-2：由 GameMode 写入阶段/层；变化时广播 OnFlowChanged
+	void SetFlowState(int32 NewLayer, EGamePhase NewPhase);
+
+	UFUNCTION(BlueprintPure, Category = "C|GameState|Flow")
+	int32 GetCurrentLayer() const { return CurrentLayer; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameState|Flow")
+	EGamePhase GetCurrentPhase() const { return CurrentPhase; }
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GameState|Flow")
+	FGameFlowChanged OnFlowChanged;
+
+	//D1-3：击杀归属计数；None/无来源由调用方过滤
+	UFUNCTION(BlueprintCallable, Category = "C|Pheromone")
+	void AddPheromone(EGlyphAttribute Attribute, float Amount);
+
+	//D1-3：返回快照并清零；Boss 波开始时调用
+	UFUNCTION(BlueprintCallable, Category = "C|Pheromone")
+	FPheromoneData AbsorbPheromone();
 
 	UFUNCTION(BlueprintCallable, Category = "C|Pheromone")
-	TArray<AC_Pheromone*> FindPheromonesNear(FVector Location, float Radius);
+	void ClearPheromone();
+
+	UFUNCTION(BlueprintPure, Category = "C|Pheromone")
+	float GetPheromoneAmount(EGlyphAttribute Attribute) const;
+
+	UFUNCTION(BlueprintPure, Category = "C|Pheromone")
+	float GetPheromoneTotal() const;
+
+	UPROPERTY(BlueprintAssignable, Category = "C|Pheromone")
+	FPheromoneChanged OnPheromoneChanged;
 
 private:
-	UPROPERTY()
-	TArray<TObjectPtr<AC_Pheromone>>Pheromones;
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameState|Flow", meta = (AllowPrivateAccess = "true"))
+	int32 CurrentLayer = 1;
 
-	
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameState|Flow", meta = (AllowPrivateAccess = "true"))
+	EGamePhase CurrentPhase = EGamePhase::None;
+
+	//D1-3：层内账户；跨层不保留
+	UPROPERTY(BlueprintReadOnly, Category = "C|Pheromone", meta = (AllowPrivateAccess = "true"))
+	FPheromoneData PheromoneData;
 };

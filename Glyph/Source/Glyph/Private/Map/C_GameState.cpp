@@ -2,41 +2,75 @@
 
 
 #include "Map/C_GameState.h"
-#include "Glyph/C_GlyphBase.h"
 #include "GlyphLog.h"
 
-void AC_GameState::AddPheromone(AC_Pheromone* Pheromone)
+namespace
 {
-    if (!IsValid(Pheromone))return;
-    if (!Pheromones.Contains(Pheromone))
-    {
-        Pheromones.Add(Pheromone);
-        UE_LOG(LogGlyph, Verbose, TEXT("Pheromone added: Source=%s Count=%d"),
-            *GetNameSafe(Pheromone->MarkedGlyphClass.Get()), Pheromones.Num());
-    }
+	FString GetAttributeName(EGlyphAttribute Attribute)
+	{
+		const UEnum* AttributeEnum = StaticEnum<EGlyphAttribute>();
+		return IsValid(AttributeEnum) ? AttributeEnum->GetNameStringByValue(static_cast<int64>(Attribute)) : TEXT("Unknown");
+	}
 }
 
-void AC_GameState::RemovePheromone(AC_Pheromone* Pheromone)
+void AC_GameState::SetFlowState(int32 NewLayer, EGamePhase NewPhase)
 {
-    if (!IsValid(Pheromone))return;
-    Pheromones.Remove(Pheromone);
-    UE_LOG(LogGlyph, Verbose, TEXT("Pheromone removed: Source=%s Count=%d"),
-        *GetNameSafe(Pheromone->MarkedGlyphClass.Get()), Pheromones.Num());
+    if (CurrentLayer == NewLayer && CurrentPhase == NewPhase)
+    {
+        return;
+    }
+
+    CurrentLayer = NewLayer;
+    CurrentPhase = NewPhase;
+
+    const UEnum* PhaseEnum = StaticEnum<EGamePhase>();
+    const FString PhaseName = IsValid(PhaseEnum)
+        ? PhaseEnum->GetNameStringByValue(static_cast<int64>(NewPhase))
+        : TEXT("Unknown");
+    UE_LOG(LogGlyph, Verbose, TEXT("GameState flow: Layer=%d Phase=%s"), CurrentLayer, *PhaseName);
+
+    OnFlowChanged.Broadcast(NewPhase, NewLayer);
 }
 
-TArray<AC_Pheromone*> AC_GameState::FindPheromonesNear(FVector Location, float Radius)
+void AC_GameState::AddPheromone(EGlyphAttribute Attribute, float Amount)
 {
-    TArray<AC_Pheromone*> Result;
-
-    for (const TObjectPtr<AC_Pheromone>& Pheromone : Pheromones)
+    if (Attribute == EGlyphAttribute::None || Amount <= 0.f)
     {
-        if (!IsValid(Pheromone))continue;
-
-        float DistSq = FVector::DistSquared(Pheromone->GetActorLocation(), Location);
-        if (DistSq <= Radius * Radius)
-        {
-            Result.Add(Pheromone);
-        }
+        UE_LOG(LogGlyph, Verbose, TEXT("Pheromone add ignored: Attribute=%s Amount=%.2f"),
+            *GetAttributeName(Attribute), Amount);
+        return;
     }
-    return Result;
+
+    PheromoneData.Add(Attribute, Amount);
+    UE_LOG(LogGlyph, Verbose, TEXT("Pheromone added: %s +%.2f Total=%.2f"),
+        *GetAttributeName(Attribute), Amount, PheromoneData.TotalAmount);
+
+    OnPheromoneChanged.Broadcast();
+}
+
+FPheromoneData AC_GameState::AbsorbPheromone()
+{
+    const FPheromoneData Snapshot = PheromoneData.Absorb();
+
+    UE_LOG(LogGlyph, Log, TEXT("Pheromone absorbed: Total=%.2f"), Snapshot.TotalAmount);
+    OnPheromoneChanged.Broadcast();
+
+    return Snapshot;
+}
+
+void AC_GameState::ClearPheromone()
+{
+    PheromoneData.Clear();
+    UE_LOG(LogGlyph, Verbose, TEXT("Pheromone cleared"));
+    OnPheromoneChanged.Broadcast();
+}
+
+float AC_GameState::GetPheromoneAmount(EGlyphAttribute Attribute) const
+{
+    return PheromoneData.GetAmount(Attribute);
+}
+
+float AC_GameState::GetPheromoneTotal() const
+{
+    return PheromoneData.TotalAmount;
 }

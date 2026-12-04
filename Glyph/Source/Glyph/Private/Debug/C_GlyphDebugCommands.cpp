@@ -12,6 +12,9 @@
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Enemy/C_EnemyBase.h"
+#include "Map/C_GameMode.h"
+#include "Map/C_GameFlow.h"
+#include "Map/C_GameState.h"
 #include "GlyphLog.h"
 
 //D0-6：调试控制台命令，仅非 Shipping 构建注册；玩法逻辑不依赖本文件
@@ -230,15 +233,145 @@ namespace GlyphDebugCommands
 		Report(FString::Printf(TEXT("Glyph.Seed: FMath random seeded with %d (FRandomStream migration in D1/D2)"), Seed), true);
 	}
 
+	AC_GameMode* GetGameMode(UWorld* World)
+	{
+		if (!IsValid(World))return nullptr;
+		return Cast<AC_GameMode>(World->GetAuthGameMode());
+	}
+
+	bool ParseGamePhase(const FString& Query, EGamePhase& OutPhase)
+	{
+		const UEnum* PhaseEnum = StaticEnum<EGamePhase>();
+		if (!IsValid(PhaseEnum) || Query.IsEmpty())return false;
+
+		for (int32 Index = 0; Index < PhaseEnum->NumEnums(); ++Index)
+		{
+			const FString EnumName = PhaseEnum->GetNameStringByIndex(Index);
+
+			FString ShortName = EnumName;
+			int32 SeparatorIndex = INDEX_NONE;
+			if (EnumName.FindLastChar(TEXT(':'), SeparatorIndex))
+			{
+				ShortName = EnumName.Mid(SeparatorIndex + 1);
+			}
+
+			if (Query.Equals(ShortName, ESearchCase::IgnoreCase) || Query.Equals(EnumName, ESearchCase::IgnoreCase))
+			{
+				OutPhase = static_cast<EGamePhase>(PhaseEnum->GetValueByIndex(Index));
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool ParseGlyphAttribute(const FString& Query, EGlyphAttribute& OutAttribute)
+	{
+		const UEnum* AttributeEnum = StaticEnum<EGlyphAttribute>();
+		if (!IsValid(AttributeEnum) || Query.IsEmpty())return false;
+
+		for (int32 Index = 0; Index < AttributeEnum->NumEnums(); ++Index)
+		{
+			const FString EnumName = AttributeEnum->GetNameStringByIndex(Index);
+
+			FString ShortName = EnumName;
+			int32 SeparatorIndex = INDEX_NONE;
+			if (EnumName.FindLastChar(TEXT(':'), SeparatorIndex))
+			{
+				ShortName = EnumName.Mid(SeparatorIndex + 1);
+			}
+
+			if (Query.Equals(ShortName, ESearchCase::IgnoreCase) || Query.Equals(EnumName, ESearchCase::IgnoreCase))
+			{
+				OutAttribute = static_cast<EGlyphAttribute>(AttributeEnum->GetValueByIndex(Index));
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void HandlePheromone(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.Pheromone: world is invalid"), false);
+			return;
+		}
+
+		if (Args.Num() < 2)
+		{
+			Report(TEXT("Usage: Glyph.Pheromone <Fire|Water|Wind|Soil> <Amount>"), false);
+			return;
+		}
+
+		EGlyphAttribute Attribute = EGlyphAttribute::None;
+		if (!ParseGlyphAttribute(Args[0], Attribute) || Attribute == EGlyphAttribute::None)
+		{
+			Report(FString::Printf(TEXT("Glyph.Pheromone: invalid attribute '%s'"), *Args[0]), false);
+			return;
+		}
+
+		const float Amount = FCString::Atof(*Args[1]);
+		if (Amount <= 0.f)
+		{
+			Report(FString::Printf(TEXT("Glyph.Pheromone: amount must be positive (got '%s')"), *Args[1]), false);
+			return;
+		}
+
+		AC_GameState* GameState = Cast<AC_GameState>(World->GetGameState());
+		if (!IsValid(GameState))
+		{
+			Report(TEXT("Glyph.Pheromone: C_GameState not found"), false);
+			return;
+		}
+
+		GameState->AddPheromone(Attribute, Amount);
+		Report(FString::Printf(TEXT("Glyph.Pheromone: added %s %.2f, total %.2f"),
+			*Args[0], Amount, GameState->GetPheromoneTotal()), true);
+	}
+
 	void HandlePhase(const TArray<FString>& Args, UWorld* World)
 	{
-		const FString RequestedPhase = Args.Num() > 0 ? Args[0] : TEXT("<none>");
-		Report(FString::Printf(TEXT("Glyph.Phase: phase flow is not implemented yet (D1); requested=%s"), *RequestedPhase), false);
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Phase: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Phase <None|LayerStart|MobWave|BossTransition|BossWave|Epiphany|Fall|PlayerDeath|Victory>"), false);
+			return;
+		}
+
+		EGamePhase Phase = EGamePhase::None;
+		if (!ParseGamePhase(Args[0], Phase))
+		{
+			Report(FString::Printf(TEXT("Glyph.Phase: unknown phase '%s'"), *Args[0]), false);
+			return;
+		}
+
+		GameMode->ForcePhase(Phase);
+		Report(FString::Printf(TEXT("Glyph.Phase: forced %s"), *Args[0]), true);
 	}
 
 	void HandleSkip(const TArray<FString>& Args, UWorld* World)
 	{
-		Report(TEXT("Glyph.Skip: no active transition to skip (D1)"), false);
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Skip: C_GameMode not found"), false);
+			return;
+		}
+
+		if (GameMode->SkipTransition())
+		{
+			Report(TEXT("Glyph.Skip: boss transition skipped"), true);
+		}
+		else
+		{
+			Report(TEXT("Glyph.Skip: no skippable transition (only BossTransition can be skipped)"), false);
+		}
 	}
 
 	void HandleUnlockAll(const TArray<FString>& Args, UWorld* World)
@@ -355,6 +488,53 @@ namespace GlyphDebugCommands
 			ValidateWarning(TEXT("DefaultGlyphClass is not configured; empty attack/move slots cannot fall back"));
 		}
 
+		//D1-2：流程配置检查（层配置/Boss类/刻印池）
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (IsValid(GameMode))
+		{
+			TArray<FString> FlowWarnings;
+			GameMode->ValidateFlowConfig(FlowWarnings);
+			for (const FString& FlowWarning : FlowWarnings)
+			{
+				ValidateWarning(FlowWarning);
+			}
+		}
+		else
+		{
+			ValidateWarning(TEXT("C_GameMode not found; flow config was not validated"));
+		}
+
+		//D1-3：信息素账户不变量
+		AC_GameState* GameState = IsValid(World) ? Cast<AC_GameState>(World->GetGameState()) : nullptr;
+		if (IsValid(GameState))
+		{
+			float ElementSum = 0.f;
+			const EGlyphAttribute Elements[] = {
+				EGlyphAttribute::Fire, EGlyphAttribute::Water, EGlyphAttribute::Wind, EGlyphAttribute::Soil
+			};
+
+			for (EGlyphAttribute Element : Elements)
+			{
+				const float Amount = GameState->GetPheromoneAmount(Element);
+				if (Amount < 0.f)
+				{
+					ValidateError(FString::Printf(TEXT("pheromone amount for element %d is negative (%.2f)"),
+						static_cast<int32>(Element), Amount));
+				}
+				ElementSum += Amount;
+			}
+
+			if (!FMath::IsNearlyEqual(ElementSum, GameState->GetPheromoneTotal(), 0.01f))
+			{
+				ValidateError(FString::Printf(TEXT("pheromone total mismatch: elements=%.2f total=%.2f"),
+					ElementSum, GameState->GetPheromoneTotal()));
+			}
+		}
+		else
+		{
+			ValidateWarning(TEXT("C_GameState not found; pheromone account was not validated"));
+		}
+
 		//刻印定义检查：为 D0-2 的 8 枚 BP 填 ID 提供检查手段
 		TArray<UClass*> CollectibleClasses;
 		CollectCollectibleGlyphClasses(CollectibleClasses);
@@ -422,6 +602,11 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphKillAllCommand(
 	TEXT("Glyph.KillAll"),
 	TEXT("Kill all enemies without a pheromone source."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleKillAll));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphPheromoneCommand(
+	TEXT("Glyph.Pheromone"),
+	TEXT("Add pheromone to the current layer account. Usage: Glyph.Pheromone <Fire|Water|Wind|Soil> <Amount>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePheromone));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphSeedCommand(
 	TEXT("Glyph.Seed"),

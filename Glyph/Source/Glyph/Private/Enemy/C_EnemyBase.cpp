@@ -36,6 +36,41 @@ void AC_EnemyBase::BeginPlay()
 	GiveStartupAbilities();
 }
 
+void AC_EnemyBase::ApplyHealthScale(float Scale)
+{
+	if (FMath::IsNearlyEqual(Scale, 1.f))
+	{
+		return;
+	}
+
+	if (Scale <= 0.f)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("%s ApplyHealthScale ignored: invalid scale %.2f"), *GetNameSafe(this), Scale);
+		return;
+	}
+
+	UC_AttributeSet* EnemyAttributeSet = Cast<UC_AttributeSet>(GetAttributeSet());
+	if (!IsValid(EnemyAttributeSet))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("%s ApplyHealthScale ignored: attribute set is invalid"), *GetNameSafe(this));
+		return;
+	}
+
+	const float BaseMaxHealth = EnemyAttributeSet->GetMaxHealth();
+	if (BaseMaxHealth <= 0.f)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("%s ApplyHealthScale ignored: MaxHealth is not initialized"), *GetNameSafe(this));
+		return;
+	}
+
+	const float NewMaxHealth = FMath::Max(1.f, BaseMaxHealth * Scale);
+	EnemyAttributeSet->SetMaxHealth(NewMaxHealth);
+	EnemyAttributeSet->SetHealth(NewMaxHealth);
+
+	UE_LOG(LogGlyph, Log, TEXT("%s health scaled: %.1f -> %.1f (x%.2f)"),
+		*GetNameSafe(this), BaseMaxHealth, NewMaxHealth, Scale);
+}
+
 void AC_EnemyBase::HandleDeath(UClass* MarkedGlyphClass)
 {
 	UE_LOG(LogGlyph, Log, TEXT("%s died: Class=%s Source=%s"),
@@ -47,13 +82,8 @@ void AC_EnemyBase::HandleDeath(UClass* MarkedGlyphClass)
 	UWorld* World = GetWorld();
 	AC_GameMode* GM = IsValid(World) ? Cast<AC_GameMode>(World->GetAuthGameMode()) : nullptr;
 	if (IsValid(GM)) {
-		//M-19：无有效来源刻印时不计入信息素，但死亡流程照常进行
-		if (IsValid(MarkedGlyphClass)) {
-			GM->SpawnPheromone(GetActorLocation(), MarkedGlyphClass);
-		}
-		else {
-			UE_LOG(LogGlyph, Log, TEXT("%s died without a glyph source; pheromone not counted"), *GetNameSafe(this));
-		}
+		//M-19/D1-3：无来源或 None 元素不计入信息素，但死亡与移除流程照常
+		GM->AddPheromoneForKill(MarkedGlyphClass);
 		GM->RemoveEnemy(this);
 	}
 	BP_HandleDeath(MarkedGlyphClass);

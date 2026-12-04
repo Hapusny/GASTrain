@@ -27,6 +27,10 @@ public:
 	//D1-1：统一死亡流程；来源刻印无效时不产信息素
 	virtual void HandleDeath(UClass* MarkedGlyphClass)override;
 
+	//D1-2：按层配置缩放基础生命；在 GE_Init/GiveGlyph 之后调用
+	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Attribute")
+	void ApplyHealthScale(float Scale);
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|Enemy|Death")
 	void BP_HandleDeath(UClass* MarkedGlyphClass);
 

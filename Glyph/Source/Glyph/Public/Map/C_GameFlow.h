@@ -1,0 +1,81 @@
+// Fill out your copyright notice in the Description page of Project Settings.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
+#include "C_GameFlow.generated.h"
+
+class AC_EnemyBase;
+
+//D1-2：单层流程阶段
+UENUM(BlueprintType)
+enum class EGamePhase : uint8
+{
+	None,
+	LayerStart,
+	MobWave,
+	BossTransition,
+	BossWave,
+	Epiphany,
+	Fall,
+	PlayerDeath,
+	Victory
+};
+
+//D1-2：Boss 体型权重；实际抽取在 D1-4 接入
+USTRUCT(BlueprintType)
+struct FBossSizeWeights
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	float Small = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	float Medium = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	float Large = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	float Giant = 0.f;
+};
+
+//D1-2：层配置放在 GameMode/BP 默认值，不建 DataTable
+USTRUCT(BlueprintType)
+struct FLayerConfig
+{
+	GENERATED_BODY()
+
+	//一次性生成的小怪数量
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	int32 MobCount = 5;
+
+	//小怪类与权重；D3 起可配 2 种小怪
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	TMap<TSubclassOf<AC_EnemyBase>, float> MobWeight;
+
+	//小怪生命倍率
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	float MobHealthScale = 1.f;
+
+	//Boss 生命倍率
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	float BossHealthScale = 1.f;
+
+	//Boss 体型权重（D1-4 使用）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	FBossSizeWeights BossSizeWeights;
+
+	//第 5 层变位槽开关（D3 使用）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	bool bEnableVariantSlot = false;
+
+	//异象标识（D3 使用；None 表示无异象）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
+	FName AnomalyType;
+};
+
+//D1-2：GameState 向 UI 广播阶段/层变化
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGameFlowChanged, EGamePhase, NewPhase, int32, NewLayer);
