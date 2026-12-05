@@ -71,6 +71,40 @@ void AC_EnemyBase::ApplyHealthScale(float Scale)
 		*GetNameSafe(this), BaseMaxHealth, NewMaxHealth, Scale);
 }
 
+void AC_EnemyBase::SetElementalResistance(EGlyphAttribute Element, float Value)
+{
+	UC_AttributeSet* EnemyAttributeSet = Cast<UC_AttributeSet>(GetAttributeSet());
+	if (!IsValid(EnemyAttributeSet))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("%s SetElementalResistance ignored: attribute set is invalid"), *GetNameSafe(this));
+		return;
+	}
+
+	const float ClampedValue = FMath::Clamp(Value, 0.f, 1.f);
+	switch (Element)
+	{
+	case EGlyphAttribute::Fire:
+		EnemyAttributeSet->SetFireResistance(ClampedValue);
+		break;
+	case EGlyphAttribute::Water:
+		EnemyAttributeSet->SetWaterResistance(ClampedValue);
+		break;
+	case EGlyphAttribute::Wind:
+		EnemyAttributeSet->SetWindResistance(ClampedValue);
+		break;
+	case EGlyphAttribute::Soil:
+		EnemyAttributeSet->SetSoilResistance(ClampedValue);
+		break;
+	default:
+		UE_LOG(LogGlyph, Warning, TEXT("%s SetElementalResistance ignored: invalid element %d"),
+			*GetNameSafe(this), static_cast<int32>(Element));
+		return;
+	}
+
+	UE_LOG(LogGlyph, Verbose, TEXT("%s resistance set: Element=%d Value=%.3f"),
+		*GetNameSafe(this), static_cast<int32>(Element), ClampedValue);
+}
+
 void AC_EnemyBase::HandleDeath(UClass* MarkedGlyphClass)
 {
 	UE_LOG(LogGlyph, Log, TEXT("%s died: Class=%s Source=%s"),

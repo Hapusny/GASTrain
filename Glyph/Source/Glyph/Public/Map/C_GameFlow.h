@@ -23,7 +23,17 @@ enum class EGamePhase : uint8
 	Victory
 };
 
-//D1-2：Boss 体型权重；实际抽取在 D1-4 接入
+//D1-4：Boss 体型，决定功能槽数量、槽位概率与生命倍率
+UENUM(BlueprintType)
+enum class EBossSize : uint8
+{
+	Small,
+	Medium,
+	Large,
+	Giant
+};
+
+//D1-2：Boss 体型权重
 USTRUCT(BlueprintType)
 struct FBossSizeWeights
 {

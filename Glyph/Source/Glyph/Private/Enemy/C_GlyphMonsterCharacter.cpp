@@ -6,6 +6,15 @@
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "GlyphLog.h"
 
+namespace
+{
+    FString GetGlyphTypeName(EGlyphType Type)
+    {
+        const UEnum* TypeEnum = StaticEnum<EGlyphType>();
+        return IsValid(TypeEnum) ? TypeEnum->GetNameStringByValue(static_cast<int64>(Type)) : TEXT("Unknown");
+    }
+}
+
 AC_GlyphMonsterCharacter::AC_GlyphMonsterCharacter()
 {
 	//D1-1：库存组件只由玩家与刻印怪创建，小怪不持有
@@ -14,33 +23,70 @@ AC_GlyphMonsterCharacter::AC_GlyphMonsterCharacter()
 
 void AC_GlyphMonsterCharacter::GiveGlyph(int32 Level, TMap<TSubclassOf<UC_GlyphBase>, float> GlyphPool)
 {
-    TArray<TSubclassOf<UC_GlyphBase>> SelectedGlyphs = GetMultipleRandomWeightedGlyphs(GlyphPool, Level);
-    EGlyphType SlotTypes[] = {EGlyphType::AttackBase, EGlyphType::SkillBase,EGlyphType::MoveBase, EGlyphType::AttackVariant,EGlyphType::SkillVariant,EGlyphType::MoveVariant};
+    const TArray<TSubclassOf<UC_GlyphBase>> SelectedGlyphs = GetMultipleRandomWeightedGlyphs(GlyphPool, Level);
+    static const EGlyphType SlotTypes[] = {
+        EGlyphType::AttackBase, EGlyphType::SkillBase, EGlyphType::MoveBase,
+        EGlyphType::AttackVariant, EGlyphType::SkillVariant, EGlyphType::MoveVariant
+    };
 
-    FString SelectedIDs;
-    for (const TSubclassOf<UC_GlyphBase>& SelectedClass : SelectedGlyphs)
+    TArray<FGlyphSlotAssignment> Assignments;
+    Assignments.Reserve(FMath::Min(SelectedGlyphs.Num(), 6));
+    for (int32 i = 0; i < SelectedGlyphs.Num() && i < 6; i++)
     {
-        const UC_GlyphBase* SelectedDefault = IsValid(SelectedClass) ? SelectedClass->GetDefaultObject<UC_GlyphBase>() : nullptr;
-        const FString SelectedID = IsValid(SelectedDefault) ? SelectedDefault->GetGlyphID().ToString() : TEXT("Invalid");
-        SelectedIDs += SelectedIDs.IsEmpty() ? SelectedID : TEXT(", ") + SelectedID;
+        FGlyphSlotAssignment& Assignment = Assignments.AddDefaulted_GetRef();
+        Assignment.GlyphClass = SelectedGlyphs[i];
+        Assignment.SlotType = SlotTypes[i];
+        Assignment.Level = 1;
     }
-    UE_LOG(LogGlyph, Log, TEXT("%s GiveGlyph: Level=%d selected=%d [%s]"),
-        *GetNameSafe(this), Level, SelectedGlyphs.Num(), *SelectedIDs);
+
+    UE_LOG(LogGlyph, Log, TEXT("%s GiveGlyph: Level=%d selected=%d"),
+        *GetNameSafe(this), Level, SelectedGlyphs.Num());
+
+    GiveGlyphAtSlots(Assignments);
+}
+
+void AC_GlyphMonsterCharacter::GiveGlyphAtSlots(const TArray<FGlyphSlotAssignment>& Assignments)
+{
+    FString SlotLog;
+    for (const FGlyphSlotAssignment& Assignment : Assignments)
+    {
+        const UC_GlyphBase* SelectedDefault = IsValid(Assignment.GlyphClass) ? Assignment.GlyphClass->GetDefaultObject<UC_GlyphBase>() : nullptr;
+        const FString SelectedID = IsValid(SelectedDefault) ? SelectedDefault->GetGlyphID().ToString() : TEXT("Invalid");
+        const FString Entry = FString::Printf(TEXT("%s=%s(Lv%d)"), *GetGlyphTypeName(Assignment.SlotType), *SelectedID, Assignment.Level);
+        SlotLog += SlotLog.IsEmpty() ? Entry : TEXT(", ") + Entry;
+    }
+    UE_LOG(LogGlyph, Log, TEXT("%s GiveGlyphAtSlots: Slots=%d [%s]"),
+        *GetNameSafe(this), Assignments.Num(), *SlotLog);
 
     if (!IsValid(GlyphInventoryComponent))
     {
-        UE_LOG(LogGlyph, Warning, TEXT("%s GiveGlyph: GlyphInventoryComponent is invalid"), *GetNameSafe(this));
-        BP_BeginInit(Level);
+        UE_LOG(LogGlyph, Warning, TEXT("%s GiveGlyphAtSlots: GlyphInventoryComponent is invalid"), *GetNameSafe(this));
+        BP_BeginInit(Assignments.Num());
         return;
     }
 
-    for (int32 i = 0; i < SelectedGlyphs.Num() && i < 6; i++)
+    for (const FGlyphSlotAssignment& Assignment : Assignments)
     {
-        UC_GlyphBase* Glyph = GlyphInventoryComponent->AddGlyph(SelectedGlyphs[i]);
-        if (Glyph)GlyphInventoryComponent->SetGlyphType(Glyph, SlotTypes[i]);
+        if (Assignment.SlotType == EGlyphType::None)continue;
+
+        UC_GlyphBase* Glyph = GlyphInventoryComponent->AddGlyph(Assignment.GlyphClass);
+        if (!IsValid(Glyph))continue;
+
+        Glyph->CurrentLevel = FMath::Clamp(Assignment.Level, 1, FMath::Max(1, Glyph->MaxLevel));
+        GlyphInventoryComponent->SetGlyphType(Glyph, Assignment.SlotType);
     }
 
-    BP_BeginInit(Level);
+    BP_BeginInit(Assignments.Num());
+}
+
+void AC_GlyphMonsterCharacter::ApplyBossConfiguration(EBossSize InSize, const TArray<FGlyphSlotAssignment>& Assignments)
+{
+    //D1-4：先写体型，BP_BeginInit 内可直接读取用于外观/初始化
+    BossSize = InSize;
+    UE_LOG(LogGlyph, Log, TEXT("%s boss configured: Size=%d Slots=%d"),
+        *GetNameSafe(this), static_cast<int32>(InSize), Assignments.Num());
+
+    GiveGlyphAtSlots(Assignments);
 }
 
 TArray<TSubclassOf<UC_GlyphBase>> AC_GlyphMonsterCharacter::GetMultipleRandomWeightedGlyphs(TMap<TSubclassOf<UC_GlyphBase>, float> Pool, int32 Count, bool bAllowFallback)

@@ -27,6 +27,59 @@ namespace
 		const UEnum* AttributeEnum = StaticEnum<EGlyphAttribute>();
 		return IsValid(AttributeEnum) ? AttributeEnum->GetNameStringByValue(static_cast<int64>(Attribute)) : TEXT("Unknown");
 	}
+
+	FString GetBossSizeName(EBossSize Size)
+	{
+		const UEnum* SizeEnum = StaticEnum<EBossSize>();
+		return IsValid(SizeEnum) ? SizeEnum->GetNameStringByValue(static_cast<int64>(Size)) : TEXT("Unknown");
+	}
+
+	//D1-4：加权无放回抽取；选中的类从池中移除，调用方需传入副本
+	TSubclassOf<UC_GlyphBase> DrawWeightedGlyph(TMap<TSubclassOf<UC_GlyphBase>, float>& Pool)
+	{
+		float TotalWeight = 0.f;
+		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : Pool)
+		{
+			if (IsValid(Pair.Key.Get()) && Pair.Value > 0.f)TotalWeight += Pair.Value;
+		}
+		if (TotalWeight <= 0.f)return nullptr;
+
+		const float Roll = FMath::FRandRange(0.f, TotalWeight);
+		float Accumulated = 0.f;
+		TSubclassOf<UC_GlyphBase> Selected = nullptr;
+		TSubclassOf<UC_GlyphBase> LastValid = nullptr;
+
+		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : Pool)
+		{
+			if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
+
+			LastValid = Pair.Key;
+			Accumulated += Pair.Value;
+			if (Roll <= Accumulated)
+			{
+				Selected = Pair.Key;
+				break;
+			}
+		}
+
+		if (!IsValid(Selected.Get()))Selected = LastValid;
+		if (IsValid(Selected.Get()))Pool.Remove(Selected);
+
+		return Selected;
+	}
+
+	//D1-4：体型生命倍率（叠加在 BossHealthScale 之上）
+	float GetBossSizeHealthMultiplier(EBossSize Size)
+	{
+		switch (Size)
+		{
+		case EBossSize::Medium:return 1.6f;
+		case EBossSize::Large:return 2.8f;
+		case EBossSize::Giant:return 4.5f;
+		case EBossSize::Small:
+		default:return 1.f;
+		}
+	}
 }
 
 AC_GameMode::AC_GameMode()
@@ -100,6 +153,19 @@ void AC_GameMode::CompleteEpiphany()
     }
 
     SetPhase(EGamePhase::Fall);
+}
+
+void AC_GameMode::SetForcedBossSize(EBossSize Size)
+{
+    bHasForcedBossSize = true;
+    ForcedBossSize = Size;
+    UE_LOG(LogGlyph, Log, TEXT("BossSize forced: %s"), *GetBossSizeName(Size));
+}
+
+void AC_GameMode::ClearForcedBossSize()
+{
+    bHasForcedBossSize = false;
+    UE_LOG(LogGlyph, Log, TEXT("BossSize forced override cleared"));
 }
 
 void AC_GameMode::SetPhase(EGamePhase NewPhase)
@@ -263,11 +329,30 @@ void AC_GameMode::SpawnMobWave()
         FVector Location = FlowOrigin + Offset;
         Location.Z = FlowOrigin.Z + MobSpawnHeightOffset;
 
-        if (AC_EnemyBase* Mob = SpawnFlowEnemy(MobClass, Location, Config->MobHealthScale, false))
+        AC_EnemyBase* Mob = SpawnFlowEnemy(MobClass, Location);
+        if (!IsValid(Mob))continue;
+
+        if (AC_GlyphMonsterCharacter* GlyphMonster = Cast<AC_GlyphMonsterCharacter>(Mob))
         {
-            WaveEnemies.Add(Mob);
-            ++WaveSpawnedCount;
+            const int32 GlyphCount = RollMobGlyphLevel();
+            if (GlyphCount > 0)
+            {
+                if (GlyphWeightPool.Num() > 0)
+                {
+                    GlyphMonster->GiveGlyph(GlyphCount, GlyphWeightPool);
+                }
+                else
+                {
+                    UE_LOG(LogGlyph, Warning, TEXT("MobWave: GlyphWeightPool is empty; %s spawned without glyphs"), *GetNameSafe(Mob));
+                }
+            }
         }
+
+        //GiveGlyph/BP_BeginInit 已结算基础生命，再应用层倍率
+        Mob->ApplyHealthScale(Config->MobHealthScale);
+
+        WaveEnemies.Add(Mob);
+        ++WaveSpawnedCount;
     }
 
     UE_LOG(LogGlyph, Log, TEXT("MobWave spawned: %d/%d (Layer=%d)"), WaveSpawnedCount, MobCount, CurrentLayer);
@@ -298,11 +383,152 @@ void AC_GameMode::SpawnBoss()
     }
 
     FlowOrigin = GetFlowOrigin();
-
     const FLayerConfig* Config = GetLayerConfig();
-    const float HealthScale = Config ? Config->BossHealthScale : 1.f;
 
-    AC_EnemyBase* Boss = SpawnFlowEnemy(BossClass, FlowOrigin + BossSpawnOffset, HealthScale, true);
+    //D1-4：体型——调试强制优先，否则按层配置权重；全 0 回退小型
+    EBossSize BossSize = EBossSize::Small;
+    if (bHasForcedBossSize)
+    {
+        BossSize = ForcedBossSize;
+    }
+    else if (Config)
+    {
+        const FBossSizeWeights& Weights = Config->BossSizeWeights;
+        const float SizeWeights[] = {
+            FMath::Max(0.f, Weights.Small),
+            FMath::Max(0.f, Weights.Medium),
+            FMath::Max(0.f, Weights.Large),
+            FMath::Max(0.f, Weights.Giant)
+        };
+        const float TotalSizeWeight = SizeWeights[0] + SizeWeights[1] + SizeWeights[2] + SizeWeights[3];
+
+        if (TotalSizeWeight <= 0.f)
+        {
+            UE_LOG(LogGlyph, Warning, TEXT("BossWave: layer %d BossSizeWeights has no positive entry; using Small"), CurrentLayer);
+        }
+        else
+        {
+            const float Roll = FMath::FRandRange(0.f, TotalSizeWeight);
+            float Accumulated = 0.f;
+            int32 LastPositiveIndex = 0;
+            bool bSizePicked = false;
+
+            for (int32 Index = 0; Index < 4; ++Index)
+            {
+                if (SizeWeights[Index] <= 0.f)continue;
+
+                LastPositiveIndex = Index;
+                Accumulated += SizeWeights[Index];
+                if (Roll <= Accumulated)
+                {
+                    BossSize = static_cast<EBossSize>(Index);
+                    bSizePicked = true;
+                    break;
+                }
+            }
+
+            //浮点误差兜底：落到最后一个有效体型
+            if (!bSizePicked)BossSize = static_cast<EBossSize>(LastPositiveIndex);
+        }
+    }
+    else
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("BossWave: no LayerConfig for layer %d; using Small boss and default health scale"), CurrentLayer);
+    }
+
+    //D1-4：功能槽按体型与概率开放，填充优先级为普攻 > 技能 > 位移
+    TArray<EGlyphType> SlotTypes;
+    switch (BossSize)
+    {
+    case EBossSize::Small:
+        SlotTypes.Add(EGlyphType::AttackBase);
+        if (FMath::FRand() < 0.5f)SlotTypes.Add(EGlyphType::SkillBase);
+        break;
+
+    case EBossSize::Medium:
+    case EBossSize::Large:
+        SlotTypes.Add(EGlyphType::AttackBase);
+        SlotTypes.Add(EGlyphType::SkillBase);
+        if (FMath::FRand() < 0.5f)SlotTypes.Add(EGlyphType::MoveBase);
+        break;
+
+    case EBossSize::Giant:
+        SlotTypes.Add(EGlyphType::AttackBase);
+        SlotTypes.Add(EGlyphType::SkillBase);
+        SlotTypes.Add(EGlyphType::MoveBase);
+        break;
+
+    default:
+        break;
+    }
+
+    //D1-4：变位槽与功能槽同池抽取；仅层配置允许且大型/巨型时开放 1 个
+    const bool bVariantAllowed = Config
+        && Config->bEnableVariantSlot
+        && (BossSize == EBossSize::Large || BossSize == EBossSize::Giant);
+    if (bVariantAllowed)
+    {
+        //普攻必开，变位槽固定给最高优先级功能槽
+        SlotTypes.Add(EGlyphType::AttackVariant);
+    }
+
+    //D1-4：同池无放回抽取；元素对应信息素 >0 的刻印权重 ×倍率
+    TMap<TSubclassOf<UC_GlyphBase>, float> DrawPool;
+    for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
+    {
+        if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
+
+        float Weight = Pair.Value;
+        const UC_GlyphBase* GlyphDefault = Pair.Key->GetDefaultObject<UC_GlyphBase>();
+        if (IsValid(GlyphDefault)
+            && GlyphDefault->GlyphAttribute != EGlyphAttribute::None
+            && AbsorbedPheromone.GetAmount(GlyphDefault->GlyphAttribute) > 0.f)
+        {
+            Weight *= FMath::Max(1.f, BossSameElementWeightMultiplier);
+        }
+
+        DrawPool.Add(Pair.Key, Weight);
+    }
+
+    if (DrawPool.Num() == 0)
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("BossWave: GlyphWeightPool has no valid entry; boss spawns without glyphs"));
+    }
+    else
+    {
+        FString WeightLog;
+        for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : DrawPool)
+        {
+            const UC_GlyphBase* GlyphDefault = IsValid(Pair.Key.Get()) ? Pair.Key->GetDefaultObject<UC_GlyphBase>() : nullptr;
+            const FString GlyphID = IsValid(GlyphDefault) ? GlyphDefault->GetGlyphID().ToString() : TEXT("Invalid");
+            const FString Entry = FString::Printf(TEXT("%s:%.0f"), *GlyphID, Pair.Value);
+            WeightLog += WeightLog.IsEmpty() ? Entry : TEXT(", ") + Entry;
+        }
+        UE_LOG(LogGlyph, Log, TEXT("Boss draw pool (same-element x%.1f): [%s]"),
+            FMath::Max(1.f, BossSameElementWeightMultiplier), *WeightLog);
+    }
+
+    const int32 BossGlyphLevelValue = FMath::Clamp(1 + CurrentLayer / 2, 1, 3);
+    TArray<FGlyphSlotAssignment> Assignments;
+    Assignments.Reserve(SlotTypes.Num());
+
+    for (EGlyphType SlotType : SlotTypes)
+    {
+        TSubclassOf<UC_GlyphBase> GlyphClass = DrawWeightedGlyph(DrawPool);
+        if (!IsValid(GlyphClass.Get()))
+        {
+            UE_LOG(LogGlyph, Warning, TEXT("BossWave: draw pool exhausted before slot %d; remaining slots left empty"),
+                static_cast<int32>(SlotType));
+            break;
+        }
+
+        FGlyphSlotAssignment& Assignment = Assignments.AddDefaulted_GetRef();
+        Assignment.GlyphClass = GlyphClass;
+        Assignment.SlotType = SlotType;
+        Assignment.Level = BossGlyphLevelValue;
+    }
+
+    AC_EnemyBase* Boss = SpawnFlowEnemy(BossClass, FlowOrigin + BossSpawnOffset);
     if (!IsValid(Boss))
     {
         UE_LOG(LogGlyph, Error, TEXT("BossWave: failed to spawn boss; advancing to Epiphany"));
@@ -310,11 +536,30 @@ void AC_GameMode::SpawnBoss()
         return;
     }
 
+    if (AC_GlyphMonsterCharacter* BossMonster = Cast<AC_GlyphMonsterCharacter>(Boss))
+    {
+        BossMonster->ApplyBossConfiguration(BossSize, Assignments);
+    }
+    else
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("BossWave: %s is not a GlyphMonster; glyph configuration skipped"), *GetNameSafe(Boss));
+    }
+
+    //GiveGlyph/BP_BeginInit 已结算基础生命，再应用层倍率 × 体型倍率
+    const float LayerHealthScale = Config ? Config->BossHealthScale : 1.f;
+    const float SizeHealthMultiplier = GetBossSizeHealthMultiplier(BossSize);
+    Boss->ApplyHealthScale(LayerHealthScale * SizeHealthMultiplier);
+    ApplyBossResistances(Boss);
+
     BossEnemy = Boss;
-    UE_LOG(LogGlyph, Log, TEXT("BossWave spawned: %s (Layer=%d)"), *GetNameSafe(Boss), CurrentLayer);
+    LastBossSize = BossSize;
+
+    UE_LOG(LogGlyph, Log, TEXT("BossWave spawned: %s (Layer=%d Size=%s Slots=%d GlyphLevel=%d LayerHealth=%.2f SizeHealth=%.2f)"),
+        *GetNameSafe(Boss), CurrentLayer, *GetBossSizeName(BossSize), Assignments.Num(),
+        BossGlyphLevelValue, LayerHealthScale, SizeHealthMultiplier);
 }
 
-AC_EnemyBase* AC_GameMode::SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, FVector Location, float HealthScale, bool bBoss)
+AC_EnemyBase* AC_GameMode::SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, FVector Location)
 {
     UWorld* World = GetWorld();
     if (!IsValid(World) || !IsValid(EnemyClass.Get()))
@@ -338,29 +583,37 @@ AC_EnemyBase* AC_GameMode::SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, 
 
     Enemys.AddUnique(MakeWeakObjectPtr<AC_EnemyBase>(Enemy));
 
-    if (AC_GlyphMonsterCharacter* GlyphMonster = Cast<AC_GlyphMonsterCharacter>(Enemy))
-    {
-        const int32 GlyphCount = bBoss ? BossGlyphLevel : RollMobGlyphLevel();
-        if (GlyphCount > 0)
-        {
-            if (GlyphWeightPool.Num() > 0)
-            {
-                GlyphMonster->GiveGlyph(GlyphCount, GlyphWeightPool);
-            }
-            else
-            {
-                UE_LOG(LogGlyph, Warning, TEXT("SpawnFlowEnemy: GlyphWeightPool is empty; %s spawned without glyphs"), *GetNameSafe(Enemy));
-            }
-        }
-    }
-
-    //GiveGlyph/BP_BeginInit 已结算基础生命，再应用层倍率
-    Enemy->ApplyHealthScale(HealthScale);
-
-    UE_LOG(LogGlyph, Log, TEXT("FlowEnemy spawned: %s Class=%s Boss=%d Location=%s registered=%d"),
-        *GetNameSafe(Enemy), *GetNameSafe(EnemyClass.Get()), bBoss ? 1 : 0, *Location.ToCompactString(), GetEnemyCount());
+    UE_LOG(LogGlyph, Log, TEXT("FlowEnemy spawned: %s Class=%s Location=%s registered=%d"),
+        *GetNameSafe(Enemy), *GetNameSafe(EnemyClass.Get()), *Location.ToCompactString(), GetEnemyCount());
 
     return Enemy;
+}
+
+void AC_GameMode::ApplyBossResistances(AC_EnemyBase* Boss) const
+{
+    if (!IsValid(Boss))return;
+
+    constexpr float MaxBossResistance = 0.6f;
+    const float TotalPheromone = AbsorbedPheromone.TotalAmount;
+    const EGlyphAttribute Elements[] = {
+        EGlyphAttribute::Fire, EGlyphAttribute::Water, EGlyphAttribute::Wind, EGlyphAttribute::Soil
+    };
+
+    FString ResistanceLog;
+    for (EGlyphAttribute Element : Elements)
+    {
+        const float Amount = AbsorbedPheromone.GetAmount(Element);
+        const float Resistance = TotalPheromone > 0.f ? (Amount / TotalPheromone) * MaxBossResistance : 0.f;
+        Boss->SetElementalResistance(Element, Resistance);
+
+        const FString Entry = FString::Printf(TEXT("%s=%.3f"), *GetAttributeName(Element), Resistance);
+        ResistanceLog += ResistanceLog.IsEmpty() ? Entry : TEXT(", ") + Entry;
+
+        UE_LOG(LogGlyph, Log, TEXT("Boss resistance %s: %.3f (pheromone %.2f/%.2f)"),
+            *GetAttributeName(Element), Resistance, Amount, TotalPheromone);
+    }
+
+    UE_LOG(LogGlyph, Log, TEXT("Boss resistances applied to %s: [%s]"), *GetNameSafe(Boss), *ResistanceLog);
 }
 
 TSubclassOf<AC_EnemyBase> AC_GameMode::PickMobClass(const FLayerConfig& Config) const
@@ -523,6 +776,17 @@ bool AC_GameMode::ValidateFlowConfig(TArray<FString>& OutWarnings) const
             {
                 OutWarnings.Add(FString::Printf(TEXT("Layer %d has non-positive health scale (Mob=%.2f Boss=%.2f)"),
                     Index + 1, Config.MobHealthScale, Config.BossHealthScale));
+            }
+
+            //D1-4：Boss 体型权重；全 0 会回退小型
+            const FBossSizeWeights& SizeWeights = Config.BossSizeWeights;
+            const float TotalSizeWeight = FMath::Max(0.f, SizeWeights.Small)
+                + FMath::Max(0.f, SizeWeights.Medium)
+                + FMath::Max(0.f, SizeWeights.Large)
+                + FMath::Max(0.f, SizeWeights.Giant);
+            if (TotalSizeWeight <= 0.f)
+            {
+                OutWarnings.Add(FString::Printf(TEXT("Layer %d BossSizeWeights has no positive entry; bosses fall back to Small"), Index + 1));
             }
         }
     }

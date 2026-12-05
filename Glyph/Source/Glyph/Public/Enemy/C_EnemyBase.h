@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Character/C_BaseCharacter.h"
+#include "Glyph/C_GlyphBase.h"
 #include "C_EnemyBase.generated.h"
 
 class UAbilitySystemComponent;
@@ -30,6 +31,10 @@ public:
 	//D1-2：按层配置缩放基础生命；在 GE_Init/GiveGlyph 之后调用
 	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Attribute")
 	void ApplyHealthScale(float Scale);
+
+	//D1-4：Boss 生成时按信息素占比写入单元素抗性
+	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Attribute")
+	void SetElementalResistance(EGlyphAttribute Element, float Value);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|Enemy|Death")
 	void BP_HandleDeath(UClass* MarkedGlyphClass);

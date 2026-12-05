@@ -9,6 +9,8 @@
 #include "Ability/C_Tags.h"
 #include "Player/C_PlayerCharacter.h"
 #include "UI/C_UIComponent.h"
+#include "Map/C_GameMode.h"
+#include "Kismet/GameplayStatics.h"
 
 void AC_PlayerController::SetupInputComponent()
 {
@@ -39,6 +41,9 @@ void AC_PlayerController::Walk(const FInputActionValue& Value)
 {
 	if (!IsValid(GetPawn()))return;
 
+	const AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (IsValid(PlayerCharacter) && PlayerCharacter->IsCameraTransitionActive())return;
+
 	const FVector2D MovementVector = Value.Get<FVector2D>();
 
 	const FRotator YawRotation(0.f, GetControlRotation().Yaw, 0.f);
@@ -52,6 +57,10 @@ void AC_PlayerController::Walk(const FInputActionValue& Value)
 void AC_PlayerController::Look(const FInputActionValue& Value)
 {
 	if (bLookingMenu)return;
+
+	const AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (IsValid(PlayerCharacter) && PlayerCharacter->IsCameraTransitionActive())return;
+
 	const FVector2D LookAxisVector = Value.Get<FVector2D>();
 
 	AddYawInput(LookAxisVector.X);
@@ -60,17 +69,35 @@ void AC_PlayerController::Look(const FInputActionValue& Value)
 
 void AC_PlayerController::Attack()
 {
+	if (TrySkipCameraTransition())return;
 	ActivateAbility(CTags::Abilities::Attack);
 }
 
 void AC_PlayerController::Skill()
 {
+	if (TrySkipCameraTransition())return;
 	ActivateAbility(CTags::Abilities::Skill);
 }
 
 void AC_PlayerController::Move()
 {
+	if (TrySkipCameraTransition())return;
 	ActivateAbility(CTags::Abilities::Move);
+}
+
+bool AC_PlayerController::TrySkipCameraTransition()
+{
+	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (!IsValid(PlayerCharacter) || !PlayerCharacter->IsCameraTransitionActive())return false;
+
+	PlayerCharacter->SkipCameraTransition();
+
+	//D1-5：BossTransition 期间同步推进阶段；其他阶段该调用无副作用
+	if (AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this)))
+	{
+		GameMode->SkipTransition();
+	}
+	return true;
 }
 
 void AC_PlayerController::Menu()

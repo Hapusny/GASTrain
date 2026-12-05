@@ -289,6 +289,64 @@ namespace GlyphDebugCommands
 		return false;
 	}
 
+	bool ParseBossSize(const FString& Query, EBossSize& OutSize)
+	{
+		const UEnum* SizeEnum = StaticEnum<EBossSize>();
+		if (!IsValid(SizeEnum) || Query.IsEmpty())return false;
+
+		for (int32 Index = 0; Index < SizeEnum->NumEnums(); ++Index)
+		{
+			const FString EnumName = SizeEnum->GetNameStringByIndex(Index);
+
+			FString ShortName = EnumName;
+			int32 SeparatorIndex = INDEX_NONE;
+			if (EnumName.FindLastChar(TEXT(':'), SeparatorIndex))
+			{
+				ShortName = EnumName.Mid(SeparatorIndex + 1);
+			}
+
+			if (Query.Equals(ShortName, ESearchCase::IgnoreCase) || Query.Equals(EnumName, ESearchCase::IgnoreCase))
+			{
+				OutSize = static_cast<EBossSize>(SizeEnum->GetValueByIndex(Index));
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void HandleBossSize(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.BossSize: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.BossSize <Small|Medium|Large|Giant|None>"), false);
+			return;
+		}
+
+		if (Args[0].Equals(TEXT("None"), ESearchCase::IgnoreCase))
+		{
+			GameMode->ClearForcedBossSize();
+			Report(TEXT("Glyph.BossSize: forced size cleared; using layer weights"), true);
+			return;
+		}
+
+		EBossSize Size = EBossSize::Small;
+		if (!ParseBossSize(Args[0], Size))
+		{
+			Report(FString::Printf(TEXT("Glyph.BossSize: unknown size '%s'"), *Args[0]), false);
+			return;
+		}
+
+		GameMode->SetForcedBossSize(Size);
+		Report(FString::Printf(TEXT("Glyph.BossSize: forced %s for subsequent bosses"), *Args[0]), true);
+	}
+
 	void HandlePheromone(const TArray<FString>& Args, UWorld* World)
 	{
 		if (!IsValid(World))
@@ -612,6 +670,11 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphSeedCommand(
 	TEXT("Glyph.Seed"),
 	TEXT("Seed FMath random for reproducible runs. Usage: Glyph.Seed <int>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSeed));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphBossSizeCommand(
+	TEXT("Glyph.BossSize"),
+	TEXT("Force the size of subsequently spawned bosses. Usage: Glyph.BossSize <Small|Medium|Large|Giant|None>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleBossSize));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphPhaseCommand(
 	TEXT("Glyph.Phase"),

@@ -74,6 +74,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Pheromone")
 	FPheromoneData GetAbsorbedPheromone() const { return AbsorbedPheromone; }
 
+	//D1-4：调试用，强制后续 Boss 抽取体型；Glyph.BossSize 调用
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Boss")
+	void SetForcedBossSize(EBossSize Size);
+
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Boss")
+	void ClearForcedBossSize();
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Boss")
+	EBossSize GetLastBossSize() const { return LastBossSize; }
+
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	int32 GetEnemyCount()const;
 
@@ -100,9 +110,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	TArray<float> MobGlyphLevelWeights;
 
-	//D1-2：占位 Boss 刻印数量；D1-4 替换为体型/槽位驱动
+	//已废弃：D1-4 起 Boss 刻印数量/槽位由体型决定，本字段不再读取；保留避免 BP 默认值丢失告警，D4 清理
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	int32 BossGlyphLevel = 6;
+
+	//D1-4：Boss 刻印抽取时，元素对应信息素 >0 的刻印权重倍率
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	float BossSameElementWeightMultiplier = 3.f;
 
 	//D1-2：是否在 BeginPlay 自动开局
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
@@ -158,6 +172,13 @@ private:
 	//M-20：每个阶段只广播一次波次完成
 	bool bWaveFinishedBroadcast = false;
 
+	//D1-4：最近一次 Boss 体型与调试强制体型
+	EBossSize LastBossSize = EBossSize::Small;
+
+	bool bHasForcedBossSize = false;
+
+	EBossSize ForcedBossSize = EBossSize::Small;
+
 	void SetPhase(EGamePhase NewPhase);
 
 	void EnterPhase(EGamePhase NewPhase);
@@ -175,7 +196,10 @@ private:
 	//D1-3：Boss 波开始吸收层内信息素并保存快照
 	void AbsorbPheromoneForBoss();
 
-	AC_EnemyBase* SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, FVector Location, float HealthScale, bool bBoss);
+	AC_EnemyBase* SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, FVector Location);
+
+	//D1-4：按吸收快照写入 Boss 四元素抗性（占比 ×0.6）
+	void ApplyBossResistances(AC_EnemyBase* Boss) const;
 
 	TSubclassOf<AC_EnemyBase> PickMobClass(const FLayerConfig& Config) const;
 

@@ -61,5 +61,8 @@ private:
 
 	void ActivateAbility(const FGameplayTag& AbilityTag)const;
 
+	//D1-5：转场中按战斗键时跳过相机转场与 BossTransition；返回是否吞掉本次输入
+	bool TrySkipCameraTransition();
+
 	bool bLookingMenu = false;
 };
