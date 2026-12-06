@@ -2,9 +2,11 @@
 
 
 #include "Map/C_GameMode.h"
+#include "Algo/Sort.h"
 #include "Enemy/C_EnemyBase.h"
 #include "Enemy/C_EnemyCharacter.h"
 #include "Enemy/C_GlyphMonsterCharacter.h"
+#include "Engine/TargetPoint.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Map/C_GameState.h"
 #include "GlyphLog.h"
@@ -108,7 +110,64 @@ void AC_GameMode::StartFlow()
     }
 
     CurrentLayer = 1;
+    CacheSpawnPoints();
     SetPhase(EGamePhase::LayerStart);
+}
+
+void AC_GameMode::CacheSpawnPoints()
+{
+    MobSpawnPoints.Reset();
+    BossSpawnPoint.Reset();
+    ArenaCenterPoint.Reset();
+
+    UWorld* World = GetWorld();
+    if (!IsValid(World))return;
+
+    TArray<ATargetPoint*> FoundMobPoints;
+    for (TActorIterator<ATargetPoint> It(World); It; ++It)
+    {
+        ATargetPoint* Point = *It;
+        if (!IsValid(Point))continue;
+
+        if (ArenaCenterTag != NAME_None && Point->Tags.Contains(ArenaCenterTag))
+        {
+            ArenaCenterPoint = Point;
+        }
+        else if (BossSpawnPointTag != NAME_None && Point->Tags.Contains(BossSpawnPointTag))
+        {
+            BossSpawnPoint = Point;
+        }
+        else if (MobSpawnPointTag != NAME_None && Point->Tags.Contains(MobSpawnPointTag))
+        {
+            FoundMobPoints.Add(Point);
+        }
+    }
+
+    //按名称排序，保证多波/多层的点位分配稳定
+    Algo::SortBy(FoundMobPoints, [](const ATargetPoint* Point)
+    {
+        return Point->GetName();
+    });
+    for (ATargetPoint* Point : FoundMobPoints)
+    {
+        MobSpawnPoints.Add(Point);
+    }
+
+    const ATargetPoint* Center = ArenaCenterPoint.Get();
+    const ATargetPoint* BossPoint = BossSpawnPoint.Get();
+    UE_LOG(LogGlyph, Log, TEXT("SpawnPoint cache: Center=%s(%s) Mob=%d Boss=%s(%s)"),
+        *GetNameSafe(Center), Center ? *Center->GetActorLocation().ToCompactString() : TEXT("None"),
+        MobSpawnPoints.Num(),
+        *GetNameSafe(BossPoint), BossPoint ? *BossPoint->GetActorLocation().ToCompactString() : TEXT("None"));
+
+    for (const TWeakObjectPtr<ATargetPoint>& Point : MobSpawnPoints)
+    {
+        if (const ATargetPoint* ValidPoint = Point.Get())
+        {
+            UE_LOG(LogGlyph, Verbose, TEXT("  MobSpawnPoint %s %s"),
+                *ValidPoint->GetName(), *ValidPoint->GetActorLocation().ToCompactString());
+        }
+    }
 }
 
 bool AC_GameMode::SkipTransition()
@@ -362,10 +421,7 @@ void AC_GameMode::SpawnMobWave()
             break;
         }
 
-        const float AngleDegrees = 360.f * static_cast<float>(Index) / static_cast<float>(FMath::Max(1, MobCount));
-        const FVector Offset = FRotator(0.f, AngleDegrees, 0.f).Vector() * MobSpawnRingRadius;
-        FVector Location = FlowOrigin + Offset;
-        Location.Z = FlowOrigin.Z + MobSpawnHeightOffset;
+        const FVector Location = GetMobSpawnLocation(Index, MobCount);
 
         AC_EnemyBase* Mob = SpawnFlowEnemy(MobClass, Location);
         if (!IsValid(Mob))continue;
@@ -566,7 +622,12 @@ void AC_GameMode::SpawnBoss()
         Assignment.Level = BossGlyphLevelValue;
     }
 
-    AC_EnemyBase* Boss = SpawnFlowEnemy(BossClass, FlowOrigin + BossSpawnOffset);
+    //D1-8：优先使用地图 Boss 生成点；未配置时回退原点 + 偏移
+    const ATargetPoint* BossSpawn = BossSpawnPoint.Get();
+    const FVector BossLocation = IsValid(BossSpawn)
+        ? BossSpawn->GetActorLocation()
+        : FlowOrigin + BossSpawnOffset;
+    AC_EnemyBase* Boss = SpawnFlowEnemy(BossClass, BossLocation);
     if (!IsValid(Boss))
     {
         UE_LOG(LogGlyph, Error, TEXT("BossWave: failed to spawn boss; advancing to Epiphany"));
@@ -717,9 +778,10 @@ FVector AC_GameMode::GetFlowOrigin() const
     UWorld* World = GetWorld();
     if (!IsValid(World))return FVector::ZeroVector;
 
-    if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
+    //D1-8：优先固定竞技场中心，避免原点随玩家移动
+    if (const ATargetPoint* Center = ArenaCenterPoint.Get())
     {
-        return PlayerPawn->GetActorLocation();
+        return Center->GetActorLocation();
     }
 
     for (TActorIterator<APlayerStart> It(World); It; ++It)
@@ -727,8 +789,29 @@ FVector AC_GameMode::GetFlowOrigin() const
         if (IsValid(*It))return It->GetActorLocation();
     }
 
-    UE_LOG(LogGlyph, Warning, TEXT("GetFlowOrigin: no player pawn or PlayerStart found; using world origin"));
+    if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
+    {
+        return PlayerPawn->GetActorLocation();
+    }
+
+    UE_LOG(LogGlyph, Warning, TEXT("GetFlowOrigin: no arena center, PlayerStart or player pawn found; using world origin"));
     return FVector::ZeroVector;
+}
+
+FVector AC_GameMode::GetMobSpawnLocation(int32 Index, int32 MobCount) const
+{
+    //D1-8：优先使用地图生成点；点数不足时循环复用
+    if (MobSpawnPoints.Num() > 0)
+    {
+        const ATargetPoint* SpawnPoint = MobSpawnPoints[Index % MobSpawnPoints.Num()].Get();
+        if (IsValid(SpawnPoint))return SpawnPoint->GetActorLocation();
+    }
+
+    const float AngleDegrees = 360.f * static_cast<float>(Index) / static_cast<float>(FMath::Max(1, MobCount));
+    const FVector Offset = FRotator(0.f, AngleDegrees, 0.f).Vector() * MobSpawnRingRadius;
+    FVector Location = FlowOrigin + Offset;
+    Location.Z = FlowOrigin.Z + MobSpawnHeightOffset;
+    return Location;
 }
 
 const FLayerConfig* AC_GameMode::GetLayerConfig() const
@@ -836,6 +919,18 @@ bool AC_GameMode::ValidateFlowConfig(TArray<FString>& OutWarnings) const
     if (GlyphWeightPool.Num() == 0)
     {
         OutWarnings.Add(TEXT("GlyphWeightPool is empty; spawned enemies will have no glyphs"));
+    }
+
+    //D1-8：生成点缺失只告警，回退逻辑仍可运行
+    if (MobSpawnPoints.Num() == 0)
+    {
+        OutWarnings.Add(FString::Printf(TEXT("No actors tagged '%s'; mob wave falls back to ring spawns"),
+            *MobSpawnPointTag.ToString()));
+    }
+    if (!BossSpawnPoint.IsValid())
+    {
+        OutWarnings.Add(FString::Printf(TEXT("No actor tagged '%s'; boss falls back to origin + BossSpawnOffset"),
+            *BossSpawnPointTag.ToString()));
     }
 
     for (const FString& Warning : OutWarnings)

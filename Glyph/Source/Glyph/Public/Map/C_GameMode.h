@@ -12,6 +12,7 @@
 class AC_EnemyBase;
 class AC_EnemyCharacter;
 class AC_GlyphMonsterCharacter;
+class ATargetPoint;
 class UC_GlyphBase;
 
 /**
@@ -156,16 +157,26 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
 	float FallDuration = 0.5f;
 
-	//D1-2：小怪环形生成的半径（以出生点/玩家为圆心）
+	//D1-8：正式生成点（ATargetPoint）标签；地图未配置时回退环形/偏移生成
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
-	float MobSpawnRingRadius = 800.f;
+	FName ArenaCenterTag = FName("ArenaCenter");
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
+	FName MobSpawnPointTag = FName("ArenaMobSpawn");
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
+	FName BossSpawnPointTag = FName("ArenaBossSpawn");
+
+	//D1-2：小怪环形生成的半径（无生成点时回退使用，以流程原点为圆心）
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
+	float MobSpawnRingRadius = 1500.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
 	float MobSpawnHeightOffset = 100.f;
 
-	//D1-2：Boss 相对流程原点的生成偏移
+	//D1-2：Boss 相对流程原点的生成偏移（无生成点时回退使用）
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Spawn")
-	FVector BossSpawnOffset = FVector(1200.f, 0.f, 100.f);
+	FVector BossSpawnOffset = FVector(1500.f, 0.f, 100.f);
 
 	//D1-3：每次击杀计入的信息素量
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Pheromone")
@@ -196,6 +207,13 @@ private:
 	//D1-7：重开只发起一次
 	bool bRestartRequested = false;
 
+	//D1-8：地图生成点缓存；StartFlow 时读取
+	TArray<TWeakObjectPtr<ATargetPoint>> MobSpawnPoints;
+
+	TWeakObjectPtr<ATargetPoint> BossSpawnPoint;
+
+	TWeakObjectPtr<ATargetPoint> ArenaCenterPoint;
+
 	//D1-4：最近一次 Boss 体型与调试强制体型
 	EBossSize LastBossSize = EBossSize::Small;
 
@@ -212,6 +230,11 @@ private:
 	void SchedulePhase(EGamePhase NextPhase, float Delay);
 
 	void ResetWaveTracking();
+
+	//D1-8：读取并排序地图上的生成点
+	void CacheSpawnPoints();
+
+	FVector GetMobSpawnLocation(int32 Index, int32 MobCount) const;
 
 	void SpawnMobWave();
 
