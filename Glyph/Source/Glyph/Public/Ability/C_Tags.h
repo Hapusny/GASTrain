@@ -19,6 +19,14 @@ namespace CTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Hit);
 	}
 
+	//D1-6：技能冷却标签，HUD 查询剩余冷却时间
+	namespace Cooldowns
+	{
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Attack);
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Skill);
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Move);
+	}
+
 	namespace States
 	{
 		namespace Buffs

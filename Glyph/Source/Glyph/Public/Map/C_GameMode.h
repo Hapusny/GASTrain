@@ -44,11 +44,32 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	void CompleteEpiphany();
 
+	//D1-7：玩家死亡；任意活跃阶段可进入，重复调用忽略
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void HandlePlayerDeath();
+
+	//D1-7：死亡界面确认后重载当前关卡，整局状态全量重置
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void RequestRestart();
+
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
 	EGamePhase GetCurrentPhase() const { return CurrentPhase; }
 
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
 	int32 GetCurrentLayer() const { return CurrentLayer; }
+
+	//D1-6：HUD 查询层数与波次/ Boss 运行时数据
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	int32 GetLayerCount() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Enemy")
+	int32 GetRemainingWaveEnemyCount() const { return GetAliveWaveEnemyCount(); }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Enemy")
+	int32 GetWaveSpawnedCount() const { return WaveSpawnedCount; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Boss")
+	AC_EnemyBase* GetBossEnemy() const;
 
 	//D1-2：阶段变化事件，供灯光/转场/黑场等 BP 表现使用
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|GameMode|Flow")
@@ -172,6 +193,9 @@ private:
 	//M-20：每个阶段只广播一次波次完成
 	bool bWaveFinishedBroadcast = false;
 
+	//D1-7：重开只发起一次
+	bool bRestartRequested = false;
+
 	//D1-4：最近一次 Boss 体型与调试强制体型
 	EBossSize LastBossSize = EBossSize::Small;
 
@@ -208,8 +232,6 @@ private:
 	FVector GetFlowOrigin() const;
 
 	const FLayerConfig* GetLayerConfig() const;
-
-	int32 GetLayerCount() const;
 
 	int32 GetAliveWaveEnemyCount() const;
 

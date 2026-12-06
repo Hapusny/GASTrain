@@ -16,6 +16,14 @@ namespace CTags {
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Hit, "CTags.Events.Hit", "Tag for Event Hit");
 	}
 
+	//D1-6：与 GE_AttackCD/GE_SkillCD/GE_MoveCD 授予的标签保持一致
+	namespace Cooldowns
+	{
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Attack, "Tags.Cooldown.Attack", "Cooldown tag for the Attack slot");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Skill, "Tags.Cooldown.Skill", "Cooldown tag for the Skill slot");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Move, "Tags.Cooldown.Move", "Cooldown tag for the Move slot");
+	}
+
 	namespace States
 	{
 		namespace Buffs

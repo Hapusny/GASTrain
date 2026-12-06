@@ -155,6 +155,44 @@ void AC_GameMode::CompleteEpiphany()
     SetPhase(EGamePhase::Fall);
 }
 
+void AC_GameMode::HandlePlayerDeath()
+{
+	if (CurrentPhase == EGamePhase::PlayerDeath || CurrentPhase == EGamePhase::Victory)
+	{
+		UE_LOG(LogGlyph, Verbose, TEXT("Player death ignored: Phase=%s"), *GetPhaseName(CurrentPhase));
+		return;
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Player death: Phase=%s Layer=%d"),
+		*GetPhaseName(CurrentPhase), CurrentLayer);
+
+	SetPhase(EGamePhase::PlayerDeath);
+}
+
+void AC_GameMode::RequestRestart()
+{
+	if (CurrentPhase != EGamePhase::PlayerDeath)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("Restart rejected: Phase=%s (only PlayerDeath can restart)"),
+			*GetPhaseName(CurrentPhase));
+		return;
+	}
+
+	if (bRestartRequested)return;
+	bRestartRequested = true;
+
+	const FString LevelName = UGameplayStatics::GetCurrentLevelName(this, true);
+	if (LevelName.IsEmpty())
+	{
+		UE_LOG(LogGlyph, Error, TEXT("Restart failed: current level name is empty"));
+		bRestartRequested = false;
+		return;
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Restarting after player death: Level=%s"), *LevelName);
+	UGameplayStatics::OpenLevel(this, FName(*LevelName));
+}
+
 void AC_GameMode::SetForcedBossSize(EBossSize Size)
 {
     bHasForcedBossSize = true;
@@ -253,7 +291,7 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
         break;
 
     case EGamePhase::PlayerDeath:
-        UE_LOG(LogGlyph, Log, TEXT("PlayerDeath: placeholder phase (D1-7 wires death/restart)"));
+        UE_LOG(LogGlyph, Log, TEXT("PlayerDeath: waiting for restart input (Layer=%d)"), CurrentLayer);
         break;
 
     default:
@@ -907,6 +945,11 @@ void AC_GameMode::AbsorbPheromoneForBoss()
     {
         UE_LOG(LogGlyph, Log, TEXT("  Boss pheromone %s = %.2f"), *GetAttributeName(Pair.Key), Pair.Value);
     }
+}
+
+AC_EnemyBase* AC_GameMode::GetBossEnemy() const
+{
+	return BossEnemy.Get();
 }
 
 int32 AC_GameMode::GetEnemyCount() const

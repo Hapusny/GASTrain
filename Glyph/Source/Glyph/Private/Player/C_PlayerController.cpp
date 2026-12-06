@@ -39,6 +39,7 @@ void AC_PlayerController::SetupInputComponent()
 
 void AC_PlayerController::Walk(const FInputActionValue& Value)
 {
+	if (IsPlayerDeathPhase())return;
 	if (!IsValid(GetPawn()))return;
 
 	const AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
@@ -56,7 +57,7 @@ void AC_PlayerController::Walk(const FInputActionValue& Value)
 
 void AC_PlayerController::Look(const FInputActionValue& Value)
 {
-	if (bLookingMenu)return;
+	if (bLookingMenu || IsPlayerDeathPhase())return;
 
 	const AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (IsValid(PlayerCharacter) && PlayerCharacter->IsCameraTransitionActive())return;
@@ -69,18 +70,33 @@ void AC_PlayerController::Look(const FInputActionValue& Value)
 
 void AC_PlayerController::Attack()
 {
+	if (IsPlayerDeathPhase())
+	{
+		ConfirmRestart();
+		return;
+	}
 	if (TrySkipCameraTransition())return;
 	ActivateAbility(CTags::Abilities::Attack);
 }
 
 void AC_PlayerController::Skill()
 {
+	if (IsPlayerDeathPhase())
+	{
+		ConfirmRestart();
+		return;
+	}
 	if (TrySkipCameraTransition())return;
 	ActivateAbility(CTags::Abilities::Skill);
 }
 
 void AC_PlayerController::Move()
 {
+	if (IsPlayerDeathPhase())
+	{
+		ConfirmRestart();
+		return;
+	}
 	if (TrySkipCameraTransition())return;
 	ActivateAbility(CTags::Abilities::Move);
 }
@@ -100,8 +116,30 @@ bool AC_PlayerController::TrySkipCameraTransition()
 	return true;
 }
 
+bool AC_PlayerController::IsPlayerDeathPhase() const
+{
+	const AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+	return IsValid(GameMode) && GameMode->GetCurrentPhase() == EGamePhase::PlayerDeath;
+}
+
+void AC_PlayerController::ConfirmRestart()
+{
+	AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+	if (IsValid(GameMode))
+	{
+		GameMode->RequestRestart();
+	}
+}
+
 void AC_PlayerController::Menu()
 {
+	//D1-7：死亡阶段菜单键也作为重开确认，不再打开库存
+	if (IsPlayerDeathPhase())
+	{
+		ConfirmRestart();
+		return;
+	}
+
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (!IsValid(PlayerCharacter))return;
 	UC_UIComponent* UIComponent = PlayerCharacter->UIComponent;
@@ -126,6 +164,8 @@ void AC_PlayerController::Menu()
 
 void AC_PlayerController::EndCharge()
 {
+	if (IsPlayerDeathPhase())return;
+
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (!IsValid(PlayerCharacter))return;
 	UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent;
@@ -135,7 +175,7 @@ void AC_PlayerController::EndCharge()
 
 void AC_PlayerController::ActivateAbility(const FGameplayTag& AbilityTag) const
 {
-	if (bLookingMenu)return;
+	if (bLookingMenu || IsPlayerDeathPhase())return;
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (!IsValid(PlayerCharacter))return;
 	UAbilitySystemComponent* ASC = PlayerCharacter->GetAbilitySystemComponent();

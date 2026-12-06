@@ -5,12 +5,15 @@
 #include "Player/C_PlayerState.h"
 #include "UI/C_UIComponent.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Map/C_GameMode.h"
 #include "Map/C_GameState.h"
 #include "GlyphLog.h"
 #include "AbilitySystemComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace
 {
@@ -145,6 +148,39 @@ void AC_PlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void AC_PlayerCharacter::HandleDeath(UClass* MarkedGlyphClass)
+{
+	if (bIsDead)return;
+	bIsDead = true;
+
+	Super::HandleDeath(MarkedGlyphClass);
+
+	UE_LOG(LogGlyph, Log, TEXT("%s player died: Source=%s"),
+		*GetNameSafe(this), *GetNameSafe(MarkedGlyphClass));
+
+	//D1-7：结束蓄力并取消进行中的玩家能力，死亡后不再响应操作
+	if (IsValid(GlyphInventoryComponent))GlyphInventoryComponent->EndRunningCharge();
+	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	{
+		ASC->CancelAllAbilities();
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->DisableMovement();
+	}
+
+	if (AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this)))
+	{
+		GameMode->HandlePlayerDeath();
+	}
+	else
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("%s player death: C_GameMode not found; PlayerDeath phase not entered"), *GetNameSafe(this));
+	}
 }
 
 void AC_PlayerCharacter::SkipCameraTransition()

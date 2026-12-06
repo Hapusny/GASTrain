@@ -11,6 +11,8 @@
 #include "UObject/UObjectIterator.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Ability/C_AttributeSet.h"
+#include "Character/C_BaseCharacter.h"
 #include "Enemy/C_EnemyBase.h"
 #include "Map/C_GameMode.h"
 #include "Map/C_GameFlow.h"
@@ -218,6 +220,31 @@ namespace GlyphDebugCommands
 		}
 
 		Report(FString::Printf(TEXT("Glyph.KillAll: killed %d enemies (no pheromone source)"), Enemies.Num()), true);
+	}
+
+	void HandleKillPlayer(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.KillPlayer: world is invalid"), false);
+			return;
+		}
+
+		APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0);
+		AC_BaseCharacter* PlayerCharacter = Cast<AC_BaseCharacter>(PlayerPawn);
+		if (!IsValid(PlayerCharacter))
+		{
+			Report(TEXT("Glyph.KillPlayer: player character not found"), false);
+			return;
+		}
+
+		if (UC_AttributeSet* AttributeSet = Cast<UC_AttributeSet>(PlayerCharacter->GetAttributeSet()))
+		{
+			AttributeSet->SetHealth(0.f);
+		}
+
+		PlayerCharacter->HandleDeath(nullptr);
+		Report(TEXT("Glyph.KillPlayer: player death triggered (no glyph source)"), true);
 	}
 
 	void HandleSeed(const TArray<FString>& Args, UWorld* World)
@@ -660,6 +687,11 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphKillAllCommand(
 	TEXT("Glyph.KillAll"),
 	TEXT("Kill all enemies without a pheromone source."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleKillAll));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphKillPlayerCommand(
+	TEXT("Glyph.KillPlayer"),
+	TEXT("Kill the player to verify the death/restart flow."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleKillPlayer));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphPheromoneCommand(
 	TEXT("Glyph.Pheromone"),
