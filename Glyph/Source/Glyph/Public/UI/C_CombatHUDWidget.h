@@ -32,6 +32,10 @@ class GLYPH_API UC_CombatHUDWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
+public:
+	//D2-2：掉落/残响提示；持续 Duration 秒后自动折叠
+	void ShowNotice(const FString& Message, float Duration = 3.f);
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 
@@ -65,6 +69,8 @@ private:
 		UProgressBar* Bar, UTextBlock* ValueText);
 
 	UTextBlock* CreateLabel(const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold = false);
+
+	void ClearNotice();
 
 	//构建“标签 + 进度条 + 数值”一行并加入 Column；返回进度条，数值文本写入 OutValueText
 	UProgressBar* AddBarRow(UVerticalBox* Column, const FString& Label, const FLinearColor& LabelColor,
@@ -141,6 +147,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> SkipText;
+
+	//D2-2：获得刻印/残响提示
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> NoticeText;
+
+	FTimerHandle NoticeTimerHandle;
 
 	//D1-7：死亡遮罩
 	UPROPERTY(Transient)

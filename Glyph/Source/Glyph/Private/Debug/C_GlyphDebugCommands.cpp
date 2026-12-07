@@ -9,6 +9,7 @@
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/UObjectIterator.h"
+#include "Glyph/C_FusedGlyph.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Ability/C_AttributeSet.h"
@@ -25,6 +26,8 @@
 namespace GlyphDebugCommands
 {
 	constexpr float MessageDuration = 8.f;
+
+	AC_GameMode* GetGameMode(UWorld* World);
 
 	void Report(const FString& Message, bool bSuccess)
 	{
@@ -51,6 +54,31 @@ namespace GlyphDebugCommands
 		if (!IsValid(PlayerPawn))return nullptr;
 
 		return PlayerPawn->FindComponentByClass<UC_GlyphInventoryComponent>();
+	}
+
+	//D2-3：按 ID/显示名/类名在库容中查找实例
+	UC_GlyphBase* FindInventoryGlyph(UC_GlyphInventoryComponent* Inventory, const FString& Query)
+	{
+		if (!IsValid(Inventory))return nullptr;
+
+		for (int32 Index = 0; Index < Inventory->GetGlyphCount(); ++Index)
+		{
+			UC_GlyphBase* Glyph = Inventory->GetGlyph(Index);
+			if (!IsValid(Glyph))continue;
+
+			const FString GlyphID = Glyph->GetGlyphID().ToString();
+			const FString DisplayName = Glyph->GlyphName.ToString();
+			const FString ClassName = Glyph->GetClass()->GetName();
+
+			if (GlyphID.Equals(Query, ESearchCase::IgnoreCase)
+				|| DisplayName.Equals(Query, ESearchCase::IgnoreCase)
+				|| ClassName.Equals(Query, ESearchCase::IgnoreCase)
+				|| ClassName.Equals(Query + TEXT("_C"), ESearchCase::IgnoreCase))
+			{
+				return Glyph;
+			}
+		}
+		return nullptr;
 	}
 
 	//可用的刻印类：UC_GlyphBase 子类，排除抽象/废弃/被替换的类
@@ -257,7 +285,217 @@ namespace GlyphDebugCommands
 
 		const int32 Seed = FCString::Atoi(*Args[0]);
 		FMath::RandInit(Seed);
-		Report(FString::Printf(TEXT("Glyph.Seed: FMath random seeded with %d (FRandomStream migration in D1/D2)"), Seed), true);
+
+		//D2-2：同时重设 GameMode 的随机流（掉落/词条/Boss 抽取）
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (IsValid(GameMode))GameMode->SetRandomSeed(Seed);
+
+		Report(FString::Printf(TEXT("Glyph.Seed: FMath + GameMode random seeded with %d"), Seed),
+			IsValid(GameMode));
+	}
+
+	void HandleDrop(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Drop: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Drop <GlyphID|GlyphName|ClassName> [Level]"), false);
+			return;
+		}
+
+		UClass* GlyphClass = FindGlyphClassByName(Args[0]);
+		if (!IsValid(GlyphClass))
+		{
+			Report(FString::Printf(TEXT("Glyph.Drop: glyph '%s' not found among loaded glyph classes"), *Args[0]), false);
+			return;
+		}
+
+		int32 Level = 1;
+		if (Args.Num() >= 2)Level = FMath::Max(1, FCString::Atoi(*Args[1]));
+
+		GameMode->GrantPlayerGlyphDrop(GlyphClass, Level);
+
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (IsValid(Inventory))
+		{
+			Report(FString::Printf(TEXT("Glyph.Drop: %s Level=%d -> inventory=%d/%d pending=%s"),
+				*Args[0], Level, Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize,
+				Inventory->HasPendingAcquisition() ? TEXT("true") : TEXT("false")), true);
+		}
+	}
+
+	void HandleResolvePending(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.ResolvePending: player inventory not found"), false);
+			return;
+		}
+
+		if (!Inventory->HasPendingAcquisition())
+		{
+			Report(TEXT("Glyph.ResolvePending: no pending acquisition"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.ResolvePending <KeepOld|Replace|DiscardFirst|Cancel>"), false);
+			return;
+		}
+
+		const FString Choice = Args[0].ToLower();
+		if (Choice == TEXT("keepold"))
+		{
+			Inventory->ResolvePendingKeepOld();
+		}
+		else if (Choice == TEXT("replace"))
+		{
+			Inventory->ResolvePendingReplaceOld();
+		}
+		else if (Choice == TEXT("discardfirst"))
+		{
+			Inventory->ResolvePendingDiscard(Inventory->GetGlyph(0));
+		}
+		else if (Choice == TEXT("cancel"))
+		{
+			Inventory->CancelPendingAcquisition();
+		}
+		else
+		{
+			Report(FString::Printf(TEXT("Glyph.ResolvePending: unknown choice '%s'"), *Args[0]), false);
+			return;
+		}
+
+		Report(FString::Printf(TEXT("Glyph.ResolvePending %s: pending=%s inventory=%d/%d"),
+			*Args[0], Inventory->HasPendingAcquisition() ? TEXT("true") : TEXT("false"),
+			Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize), true);
+	}
+
+	void HandleEpiphany(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Epiphany: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Epiphany <Trigger|LayerEnd|MidWave|Skip>"), false);
+			return;
+		}
+
+		const FString Choice = Args[0].ToLower();
+		if (Choice == TEXT("skip") || Choice == TEXT("complete"))
+		{
+			if (!GameMode->IsEpiphanyActive())
+			{
+				Report(TEXT("Glyph.Epiphany: no active epiphany to complete"), false);
+				return;
+			}
+			GameMode->CompleteEpiphany();
+			Report(TEXT("Glyph.Epiphany: completed"), true);
+		}
+		else if (Choice == TEXT("trigger") || Choice == TEXT("layerend"))
+		{
+			GameMode->TriggerEpiphany(true);
+			Report(TEXT("Glyph.Epiphany: triggered layer-end epiphany"), true);
+		}
+		else if (Choice == TEXT("midwave"))
+		{
+			GameMode->TriggerEpiphany(false);
+			Report(TEXT("Glyph.Epiphany: triggered mid-wave epiphany"), true);
+		}
+		else
+		{
+			Report(FString::Printf(TEXT("Glyph.Epiphany: unknown choice '%s'"), *Args[0]), false);
+		}
+	}
+
+	void HandleUpgrade(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.Upgrade: player inventory not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Upgrade <GlyphID|GlyphName|ClassName>"), false);
+			return;
+		}
+
+		UC_GlyphBase* Glyph = FindInventoryGlyph(Inventory, Args[0]);
+		if (!IsValid(Glyph))
+		{
+			Report(FString::Printf(TEXT("Glyph.Upgrade: glyph '%s' not in inventory"), *Args[0]), false);
+			return;
+		}
+
+		if (Inventory->UpgradeGlyph(Glyph))
+		{
+			Report(FString::Printf(TEXT("Glyph.Upgrade: %s -> Lv%d"),
+				*Glyph->GetGlyphID().ToString(), Glyph->CurrentLevel), true);
+		}
+		else
+		{
+			Report(FString::Printf(TEXT("Glyph.Upgrade: %s is fused or already at max level"),
+				*Glyph->GetGlyphID().ToString()), false);
+		}
+	}
+
+	void HandleFuse(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.Fuse: player inventory not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 2)
+		{
+			Report(TEXT("Usage: Glyph.Fuse <MainGlyph> <SecondaryGlyph>"), false);
+			return;
+		}
+
+		UC_GlyphBase* MainGlyph = FindInventoryGlyph(Inventory, Args[0]);
+		UC_GlyphBase* SecondaryGlyph = FindInventoryGlyph(Inventory, Args[1]);
+		if (!IsValid(MainGlyph) || !IsValid(SecondaryGlyph))
+		{
+			Report(TEXT("Glyph.Fuse: both glyphs must be in the inventory"), false);
+			return;
+		}
+
+		FString Reason;
+		if (!Inventory->CanFuseGlyphs(MainGlyph, SecondaryGlyph, Reason))
+		{
+			Report(FString::Printf(TEXT("Glyph.Fuse rejected: %s"), *Reason), false);
+			return;
+		}
+
+		UC_GlyphBase* Fused = Inventory->FuseGlyphs(MainGlyph, SecondaryGlyph);
+		if (IsValid(Fused))
+		{
+			Report(FString::Printf(TEXT("Glyph.Fuse: %s (Lv%d, inventory=%d/%d)"),
+				*Fused->GetGlyphID().ToString(), Fused->CurrentLevel,
+				Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize), true);
+		}
+		else
+		{
+			Report(TEXT("Glyph.Fuse: fusion failed"), false);
+		}
 	}
 
 	AC_GameMode* GetGameMode(UWorld* World)
@@ -540,6 +778,66 @@ namespace GlyphDebugCommands
 			}
 		}
 
+		//D2-3：融合刻印不变量
+		for (int32 Index = 0; Index < GlyphCount; ++Index)
+		{
+			UC_GlyphBase* Glyph = Inventory->GetGlyph(Index);
+			UC_FusedGlyph* Fused = Cast<UC_FusedGlyph>(Glyph);
+			if (!IsValid(Fused))continue;
+
+			if (!IsValid(Fused->MainGlyph) || !IsValid(Fused->SecondaryGlyph))
+			{
+				ValidateError(FString::Printf(TEXT("fused glyph %s has invalid sources"),
+					*Fused->GetGlyphID().ToString()));
+				continue;
+			}
+
+			const FString ExpectedID = FString::Printf(TEXT("%s+%s"),
+				*Fused->MainGlyph->GetGlyphID().ToString(), *Fused->SecondaryGlyph->GetGlyphID().ToString());
+			if (Fused->GetGlyphID().ToString() != ExpectedID)
+			{
+				ValidateError(FString::Printf(TEXT("fused glyph ID %s does not match sources (%s)"),
+					*Fused->GetGlyphID().ToString(), *ExpectedID));
+			}
+			if (Fused->CurrentLevel != Fused->MainGlyph->CurrentLevel)
+			{
+				ValidateError(FString::Printf(TEXT("fused glyph %s level %d does not inherit main level %d"),
+					*Fused->GetGlyphID().ToString(), Fused->CurrentLevel, Fused->MainGlyph->CurrentLevel));
+			}
+			if (InventoryGlyphs.Contains(Fused->MainGlyph) || InventoryGlyphs.Contains(Fused->SecondaryGlyph))
+			{
+				ValidateError(FString::Printf(TEXT("fused glyph %s has a source still in inventory"),
+					*Fused->GetGlyphID().ToString()));
+			}
+		}
+
+		//D2-2：pending 获取不变量
+		if (Inventory->HasPendingAcquisition())
+		{
+			UC_GlyphBase* PendingGlyph = Inventory->GetPendingGlyph();
+			if (!IsValid(PendingGlyph))
+			{
+				ValidateError(TEXT("pending acquisition glyph is invalid"));
+			}
+			else
+			{
+				if (InventoryGlyphs.Contains(PendingGlyph))
+				{
+					ValidateError(FString::Printf(TEXT("pending glyph %s is already in inventory"),
+						*PendingGlyph->GetGlyphID().ToString()));
+				}
+				if (PendingGlyph->GlyphType != EGlyphType::None)
+				{
+					ValidateError(FString::Printf(TEXT("pending glyph %s claims a slot"),
+						*PendingGlyph->GetGlyphID().ToString()));
+				}
+				if (Inventory->GetPendingReason() == EGlyphAcquireResult::Failed)
+				{
+					ValidateError(TEXT("pending acquisition has no reason"));
+				}
+			}
+		}
+
 		const EGlyphType SlotTypes[] = {
 			EGlyphType::AttackBase, EGlyphType::AttackVariant,
 			EGlyphType::SkillBase, EGlyphType::SkillVariant,
@@ -700,8 +998,33 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphPheromoneCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphSeedCommand(
 	TEXT("Glyph.Seed"),
-	TEXT("Seed FMath random for reproducible runs. Usage: Glyph.Seed <int>"),
+	TEXT("Seed FMath and the GameMode random stream for reproducible runs. Usage: Glyph.Seed <int>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSeed));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphDropCommand(
+	TEXT("Glyph.Drop"),
+	TEXT("Roll an affix and request a glyph via the acquisition flow. Usage: Glyph.Drop <GlyphID|GlyphName|ClassName> [Level]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleDrop));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphResolvePendingCommand(
+	TEXT("Glyph.ResolvePending"),
+	TEXT("Resolve a pending duplicate/full acquisition. Usage: Glyph.ResolvePending <KeepOld|Replace|DiscardFirst|Cancel>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleResolvePending));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphEpiphanyCommand(
+	TEXT("Glyph.Epiphany"),
+	TEXT("Trigger or complete an epiphany. Usage: Glyph.Epiphany <Trigger|LayerEnd|MidWave|Skip>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleEpiphany));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphUpgradeCommand(
+	TEXT("Glyph.Upgrade"),
+	TEXT("Upgrade an inventory glyph by one level. Usage: Glyph.Upgrade <GlyphID|GlyphName|ClassName>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleUpgrade));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphFuseCommand(
+	TEXT("Glyph.Fuse"),
+	TEXT("Fuse two same-level original glyphs. Usage: Glyph.Fuse <MainGlyph> <SecondaryGlyph>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleFuse));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphBossSizeCommand(
 	TEXT("Glyph.BossSize"),

@@ -7,6 +7,7 @@
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Character/C_BaseCharacter.h"
 #include "Ability/C_GameplayAbility.h"
+#include "Glyph/C_FusedGlyph.h"
 #include "GlyphLog.h"
 
 namespace
@@ -22,6 +23,27 @@ namespace
 		case EGlyphType::MoveBase:      return TEXT("MoveBase");
 		case EGlyphType::MoveVariant:   return TEXT("MoveVariant");
 		default:                        return TEXT("None");
+		}
+	}
+
+	//D2-3：本位 ↔ 同功能槽变位
+	EGlyphType GetVariantSlotType(EGlyphType BaseType)
+	{
+		switch (BaseType) {
+		case EGlyphType::AttackBase: return EGlyphType::AttackVariant;
+		case EGlyphType::SkillBase:  return EGlyphType::SkillVariant;
+		case EGlyphType::MoveBase:   return EGlyphType::MoveVariant;
+		default:                     return EGlyphType::None;
+		}
+	}
+
+	EGlyphType GetBaseSlotType(EGlyphType VariantType)
+	{
+		switch (VariantType) {
+		case EGlyphType::AttackVariant: return EGlyphType::AttackBase;
+		case EGlyphType::SkillVariant:  return EGlyphType::SkillBase;
+		case EGlyphType::MoveVariant:   return EGlyphType::MoveBase;
+		default:                        return EGlyphType::None;
 		}
 	}
 }
@@ -40,6 +62,13 @@ UC_GlyphBase* UC_GlyphInventoryComponent::AddGlyph(TSubclassOf<UC_GlyphBase> Gly
 {
 	if (!GlyphClass) {
 		UE_LOG(LogGlyph, Warning, TEXT("AddGlyph rejected: GlyphClass is null"));
+		return nullptr;
+	}
+
+	//D2-2：pending 期间阻塞其它库容变更
+	if (IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("AddGlyph rejected: pending acquisition from %s is unresolved"),
+			*PendingGlyph->GetGlyphID().ToString());
 		return nullptr;
 	}
 
@@ -75,6 +104,17 @@ UC_GlyphBase* UC_GlyphInventoryComponent::AddGlyph(TSubclassOf<UC_GlyphBase> Gly
 }
 
 void UC_GlyphInventoryComponent::RemoveGlyph(UC_GlyphBase* TargetGlyph)
+{
+	//D2-2：pending 期间阻塞其它库容变更
+	if (IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("RemoveGlyph rejected: pending acquisition from %s is unresolved"),
+			*PendingGlyph->GetGlyphID().ToString());
+		return;
+	}
+	RemoveGlyphInternal(TargetGlyph);
+}
+
+void UC_GlyphInventoryComponent::RemoveGlyphInternal(UC_GlyphBase* TargetGlyph)
 {
 	if (!TargetGlyph || !IsValid(TargetGlyph))return;
 	//D0-4：只允许移除库容内的刻印，避免误清空其 GlyphType 指向的槽位
@@ -112,6 +152,23 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 		return;
 	}
 	if (TargetType == TargetGlyph->GlyphType)return;
+
+	//D2-3：融合刻印放本位时该功能槽变位位必须为空；本位为融合时变位位不能再放
+	if (Cast<UC_FusedGlyph>(TargetGlyph)) {
+		const EGlyphType VariantSlotType = GetVariantSlotType(TargetType);
+		if (VariantSlotType != EGlyphType::None && IsValid(SlotContent(0, VariantSlotType))) {
+			UE_LOG(LogGlyph, Warning, TEXT("SetGlyphType rejected: fused glyph %s requires an empty variant slot"),
+				*TargetGlyph->GetGlyphID().ToString());
+			return;
+		}
+	}
+	const EGlyphType BaseSlotType = GetBaseSlotType(TargetType);
+	if (BaseSlotType != EGlyphType::None && Cast<UC_FusedGlyph>(SlotContent(0, BaseSlotType))) {
+		UE_LOG(LogGlyph, Warning, TEXT("SetGlyphType rejected: %s cannot join a variant slot whose base is a fused glyph"),
+			*TargetGlyph->GetGlyphID().ToString());
+		return;
+	}
+
 	const EGlyphType OldType = TargetGlyph->GlyphType;
 
 	UnbindGlyph();
@@ -138,6 +195,14 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 
 void UC_GlyphInventoryComponent::RemoveAllGlyph()
 {
+	//D2-2：整库清空时丢弃 pending（不转残响），并通知 UI 关闭弹窗
+	if (IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Log, TEXT("Pending acquisition discarded by RemoveAllGlyph: %s"),
+			*PendingGlyph->GetGlyphID().ToString());
+		ClearPendingAcquisition();
+		OnGlyphAcquireResolved.Broadcast();
+	}
+
 	//M-04：解绑 → 清空槽位/重置类型 → 清空数组 → 广播 → 标记销毁
 	UnbindGlyph();
 
@@ -207,30 +272,60 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 		bUsingDefaultGlyph = true;
 	}
 
-	//D0-3：统一装配入口；变位 OwningAbility 必须在预处理前赋值
-	if (VariantGlyph != nullptr) {
-		VariantGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
-	}
-	RunningContext = BuildRunningContext(BaseGlyph, VariantGlyph, SlotType, BaseGlyph->CurrentLevel, BaseGlyph->Affixes);
+	//D2-3：融合路由——本位用主源执行、副源变位；变位只用副源
+	UC_GlyphBase* ExecuteBase = BaseGlyph;
+	UC_GlyphBase* VariantForContext = VariantGlyph;
+	if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(BaseGlyph))
+	{
+		if (!IsValid(FusedBase->MainGlyph) || !IsValid(FusedBase->SecondaryGlyph))
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("ActivateSlotGlyph rejected: fused glyph %s has invalid sources"),
+				*BaseGlyph->GetGlyphID().ToString());
+			return false;
+		}
 
-	const FString VariantID = VariantGlyph ? VariantGlyph->GetGlyphID().ToString() : TEXT("None");
-	UE_LOG(LogGlyph, Verbose, TEXT("ActivateSlotGlyph: Slot=%s Base=%s Variant=%s Default=%s"),
+		ExecuteBase = FusedBase->MainGlyph;
+		VariantForContext = FusedBase->SecondaryGlyph;
+		if (IsValid(VariantGlyph))
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("ActivateSlotGlyph: fused base %s ignores external variant %s"),
+				*BaseGlyph->GetGlyphID().ToString(), *VariantGlyph->GetGlyphID().ToString());
+		}
+	}
+	else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(VariantGlyph))
+	{
+		VariantForContext = FusedVariant->SecondaryGlyph;
+	}
+
+	//D0-3：统一装配入口；变位 OwningAbility 必须在预处理前赋值
+	if (IsValid(VariantForContext)) {
+		VariantForContext->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
+	}
+	RunningContext = BuildRunningContext(BaseGlyph, VariantForContext, SlotType, BaseGlyph->CurrentLevel, BaseGlyph->Affixes);
+
+	const FString VariantID = IsValid(VariantForContext) ? VariantForContext->GetGlyphID().ToString() : TEXT("None");
+	UE_LOG(LogGlyph, Verbose, TEXT("ActivateSlotGlyph: Slot=%s Base=%s Variant=%s Execute=%s Default=%s"),
 		*GlyphTypeToString(SlotType), *BaseGlyph->GetGlyphID().ToString(), *VariantID,
-		bUsingDefaultGlyph ? TEXT("true") : TEXT("false"));
-	if (VariantGlyph != nullptr) {
-		VariantGlyph->PreActivate();
+		*ExecuteBase->GetGlyphID().ToString(), bUsingDefaultGlyph ? TEXT("true") : TEXT("false"));
+	if (IsValid(VariantForContext)) {
+		VariantForContext->PreActivate();
 	}
 
 	BaseGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
 	BaseGlyph->RunningConfiguration = RunningContext;
-	BaseGlyph->PreActivate();
+
+	//主源实例不在库容中，执行/冷却/事件都落在主源上
+	ExecuteBase->GlyphType = SlotType;
+	ExecuteBase->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
+	ExecuteBase->RunningConfiguration = RunningContext;
+	ExecuteBase->PreActivate();
 
 
 	//蓄力输出模式处理
-	if (RunningContext.ChargeContexts.IsEmpty())BaseGlyph->ActivateGlyph();
+	if (RunningContext.ChargeContexts.IsEmpty())ExecuteBase->ActivateGlyph();
 	else {
 		if (!IsValid(GetWorld()))return false;
-		RunningGlyph = MakeWeakObjectPtr<UC_GlyphBase>(BaseGlyph);
+		RunningGlyph = MakeWeakObjectPtr<UC_GlyphBase>(ExecuteBase);
 		ChargeStartTime = GetWorld()->GetTimeSeconds();
 		IndexChangeTime = GetWorld()->GetTimeSeconds();
 		ChargeIndex = 0;
@@ -262,6 +357,8 @@ void UC_GlyphInventoryComponent::EndRunningCharge()
 			return;
 		}
 		SettleCharge(RunningContext, GetWorld()->GetTimeSeconds() - ChargeStartTime);
+		//D2-1：蓄力结算后做最终钳制
+		ClampConfigurationContext(RunningContext);
 		UC_GlyphBase* Glyph = RunningGlyph.Get();
 		if (IsValid(Glyph)) {
 			Glyph->RunningConfiguration = RunningContext;
@@ -306,6 +403,384 @@ UC_GlyphBase* UC_GlyphInventoryComponent::GetGlyph(int32 Index) const
 {
 	if (!GlyphInventory.IsValidIndex(Index))return nullptr;
 	return GlyphInventory[Index];
+}
+
+EGlyphAcquireResult UC_GlyphInventoryComponent::RequestAcquireGlyph(TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level, const TArray<FGlyphAffix>& Affixes)
+{
+	if (!GlyphClass) {
+		UE_LOG(LogGlyph, Warning, TEXT("RequestAcquireGlyph rejected: GlyphClass is null"));
+		return EGlyphAcquireResult::Failed;
+	}
+	if (IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("RequestAcquireGlyph rejected: pending acquisition from %s is unresolved"),
+			*PendingGlyph->GetGlyphID().ToString());
+		return EGlyphAcquireResult::Failed;
+	}
+
+	const UC_GlyphBase* DefaultGlyph = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+	if (!IsValid(DefaultGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("RequestAcquireGlyph rejected: failed to get default object (Class=%s)"),
+			*GetNameSafe(GlyphClass.Get()));
+		return EGlyphAcquireResult::Failed;
+	}
+
+	const FName NewGlyphID = DefaultGlyph->GetGlyphID();
+	UC_GlyphBase* ExistingGlyph = FindGlyphByID(NewGlyphID);
+	UC_GlyphBase* NewGlyph = CreateConfiguredGlyph(GlyphClass, Level, Affixes);
+	if (!IsValid(NewGlyph))return EGlyphAcquireResult::Failed;
+
+	//D2-2：重复优先于满库——保留旧或换新都不改变库容数量
+	if (IsValid(ExistingGlyph)) {
+		PendingGlyph = NewGlyph;
+		PendingDuplicateOf = ExistingGlyph;
+		PendingReason = EGlyphAcquireResult::PendingDuplicate;
+		UE_LOG(LogGlyph, Log, TEXT("Acquire pending (duplicate): ID=%s Level=%d Affixes=%d"),
+			*NewGlyphID.ToString(), NewGlyph->CurrentLevel, NewGlyph->Affixes.Num());
+		OnGlyphAcquirePending.Broadcast();
+		return EGlyphAcquireResult::PendingDuplicate;
+	}
+
+	if (GlyphInventory.Num() >= MaxGlyphInventorySize) {
+		PendingGlyph = NewGlyph;
+		PendingDuplicateOf = nullptr;
+		PendingReason = EGlyphAcquireResult::PendingFull;
+		UE_LOG(LogGlyph, Log, TEXT("Acquire pending (inventory full): ID=%s Level=%d (%d/%d)"),
+			*NewGlyphID.ToString(), NewGlyph->CurrentLevel, GlyphInventory.Num(), MaxGlyphInventorySize);
+		OnGlyphAcquirePending.Broadcast();
+		return EGlyphAcquireResult::PendingFull;
+	}
+
+	GlyphInventory.Add(NewGlyph);
+	UE_LOG(LogGlyph, Log, TEXT("Glyph acquired: ID=%s Level=%d Affixes=%d (%d/%d)"),
+		*NewGlyphID.ToString(), NewGlyph->CurrentLevel, NewGlyph->Affixes.Num(),
+		GlyphInventory.Num(), MaxGlyphInventorySize);
+	OnGlyphInventoryChange.Broadcast(true, NewGlyph->GlyphName);
+	OnGlyphAcquired.Broadcast(NewGlyph->GetGlyphID(), NewGlyph->CurrentLevel);
+
+	return EGlyphAcquireResult::Added;
+}
+
+void UC_GlyphInventoryComponent::ResolvePendingKeepOld()
+{
+	if (PendingReason != EGlyphAcquireResult::PendingDuplicate || !IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ResolvePendingKeepOld ignored: no duplicate pending acquisition"));
+		return;
+	}
+
+	UC_GlyphBase* OldGlyph = PendingDuplicateOf;
+	UC_GlyphBase* NewGlyph = PendingGlyph;
+
+	PendingGlyph = nullptr;
+	PendingDuplicateOf = nullptr;
+	PendingReason = EGlyphAcquireResult::Failed;
+
+	//旧刻印无效时不应出现（pending 期间禁止移除）；兜底直接丢弃新刻印
+	if (!IsValid(OldGlyph) || !GlyphInventory.Contains(OldGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ResolvePendingKeepOld: duplicate target is invalid; dropped new glyph %s"),
+			*NewGlyph->GetGlyphID().ToString());
+		NewGlyph->MarkAsGarbage();
+		OnGlyphAcquireResolved.Broadcast();
+		return;
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Acquire resolved (keep old): ID=%s oldLevel=%d newLevel=%d"),
+		*OldGlyph->GetGlyphID().ToString(), OldGlyph->CurrentLevel, NewGlyph->CurrentLevel);
+	ConvertGlyphToResonance(NewGlyph, TEXT("duplicate: keep old"));
+	NewGlyph->MarkAsGarbage();
+	OnGlyphAcquireResolved.Broadcast();
+}
+
+void UC_GlyphInventoryComponent::ResolvePendingReplaceOld()
+{
+	if (PendingReason != EGlyphAcquireResult::PendingDuplicate || !IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ResolvePendingReplaceOld ignored: no duplicate pending acquisition"));
+		return;
+	}
+
+	UC_GlyphBase* OldGlyph = PendingDuplicateOf;
+	if (!IsValid(OldGlyph) || !GlyphInventory.Contains(OldGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ResolvePendingReplaceOld rejected: duplicate target is no longer in inventory"));
+		return;
+	}
+
+	FinishPendingIntoInventory(OldGlyph, true);
+}
+
+void UC_GlyphInventoryComponent::ResolvePendingDiscard(UC_GlyphBase* GlyphToDiscard)
+{
+	if (PendingReason != EGlyphAcquireResult::PendingFull || !IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ResolvePendingDiscard ignored: no full-inventory pending acquisition"));
+		return;
+	}
+
+	if (!IsValid(GlyphToDiscard) || !GlyphInventory.Contains(GlyphToDiscard)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ResolvePendingDiscard rejected: target glyph is not in inventory"));
+		return;
+	}
+
+	FinishPendingIntoInventory(GlyphToDiscard, false);
+}
+
+void UC_GlyphInventoryComponent::CancelPendingAcquisition()
+{
+	//D2-2：重复获取必须二选一，不允许取消
+	if (PendingReason != EGlyphAcquireResult::PendingFull || !IsValid(PendingGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("CancelPendingAcquisition ignored: no cancellable (full-inventory) pending acquisition"));
+		return;
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Acquire canceled (inventory full): dropped %s"),
+		*PendingGlyph->GetGlyphID().ToString());
+
+	UC_GlyphBase* DroppedGlyph = PendingGlyph;
+	PendingGlyph = nullptr;
+	PendingDuplicateOf = nullptr;
+	PendingReason = EGlyphAcquireResult::Failed;
+	DroppedGlyph->MarkAsGarbage();
+	OnGlyphAcquireResolved.Broadcast();
+}
+
+bool UC_GlyphInventoryComponent::IsGlyphInInventory(const UC_GlyphBase* Glyph) const
+{
+	if (!IsValid(Glyph))return false;
+
+	for (const TObjectPtr<UC_GlyphBase>& Entry : GlyphInventory) {
+		if (Entry.Get() == Glyph)return true;
+	}
+	return false;
+}
+
+bool UC_GlyphInventoryComponent::IsGlyphExecuting(const UC_GlyphBase* Glyph) const
+{
+	if (!IsValid(Glyph))return false;
+	if (RunningGlyph.Get() == Glyph)return true;
+
+	const UGameplayAbility* Ability = Glyph->OwningAbility.Get();
+	return IsValid(Ability) && Ability->IsActive();
+}
+
+bool UC_GlyphInventoryComponent::CanUpgradeGlyph(const UC_GlyphBase* Glyph) const
+{
+	if (!IsGlyphInInventory(Glyph))return false;
+	if (Cast<UC_FusedGlyph>(Glyph))return false;
+	return Glyph->CurrentLevel < FMath::Max(1, Glyph->MaxLevel);
+}
+
+bool UC_GlyphInventoryComponent::UpgradeGlyph(UC_GlyphBase* TargetGlyph)
+{
+	if (!CanUpgradeGlyph(TargetGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("UpgradeGlyph rejected: %s (missing, fused, or max level)"),
+			IsValid(TargetGlyph) ? *TargetGlyph->GetGlyphID().ToString() : TEXT("null"));
+		return false;
+	}
+
+	const int32 OldLevel = TargetGlyph->CurrentLevel;
+	TargetGlyph->CurrentLevel = FMath::Min(TargetGlyph->MaxLevel, TargetGlyph->CurrentLevel + 1);
+	UE_LOG(LogGlyph, Log, TEXT("Glyph upgraded: ID=%s Lv%d -> Lv%d"),
+		*TargetGlyph->GetGlyphID().ToString(), OldLevel, TargetGlyph->CurrentLevel);
+	return true;
+}
+
+bool UC_GlyphInventoryComponent::CanFuseGlyphs(const UC_GlyphBase* MainGlyph, const UC_GlyphBase* SecondaryGlyph, FString& OutReason) const
+{
+	auto Reject = [&OutReason](const TCHAR* Reason) {
+		OutReason = Reason;
+		return false;
+	};
+
+	if (!IsValid(MainGlyph) || !IsValid(SecondaryGlyph))return Reject(TEXT("需要两枚有效刻印"));
+	if (MainGlyph == SecondaryGlyph)return Reject(TEXT("需要两枚不同的刻印"));
+	if (!IsGlyphInInventory(MainGlyph) || !IsGlyphInInventory(SecondaryGlyph))return Reject(TEXT("刻印必须在库容中"));
+	if (Cast<UC_FusedGlyph>(MainGlyph) || Cast<UC_FusedGlyph>(SecondaryGlyph))return Reject(TEXT("融合刻印不能再次融合"));
+	if (MainGlyph->CurrentLevel != SecondaryGlyph->CurrentLevel)return Reject(TEXT("需要相同等级的刻印"));
+	if (IsValid(PendingGlyph))return Reject(TEXT("有未处理的刻印获取"));
+	if (IsGlyphExecuting(MainGlyph) || IsGlyphExecuting(SecondaryGlyph))return Reject(TEXT("执行中/蓄力中的刻印不能融合"));
+
+	OutReason.Reset();
+	return true;
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::FuseGlyphs(UC_GlyphBase* MainGlyph, UC_GlyphBase* SecondaryGlyph)
+{
+	FString Reason;
+	if (!CanFuseGlyphs(MainGlyph, SecondaryGlyph, Reason)) {
+		UE_LOG(LogGlyph, Warning, TEXT("FuseGlyphs rejected: %s"), *Reason);
+		return nullptr;
+	}
+
+	//D2-3：局部快照；两枚源移除后创建失败则恢复
+	FGlyphInventorySnapshot Snapshot;
+	SaveInventorySnapshot(Snapshot);
+
+	const EGlyphType MainOldType = MainGlyph->GlyphType;
+	const EGlyphType SecondaryOldType = SecondaryGlyph->GlyphType;
+
+	UnbindGlyph();
+
+	GlyphInventory.RemoveSingle(MainGlyph);
+	GlyphInventory.RemoveSingle(SecondaryGlyph);
+
+	UC_FusedGlyph* Fused = NewObject<UC_FusedGlyph>(this);
+	if (!IsValid(Fused)) {
+		RestoreInventorySnapshot(Snapshot);
+		BindGlyph();
+		UE_LOG(LogGlyph, Error, TEXT("FuseGlyphs failed: could not create fused glyph instance"));
+		return nullptr;
+	}
+
+	//D2-3：等级/词条/三套配置继承主源；组合 ID；不可升级
+	const FString FusedID = FString::Printf(TEXT("%s+%s"),
+		*MainGlyph->GetGlyphID().ToString(), *SecondaryGlyph->GetGlyphID().ToString());
+	Fused->MainGlyph = MainGlyph;
+	Fused->SecondaryGlyph = SecondaryGlyph;
+	Fused->GlyphName = FName(*FusedID);
+	Fused->GlyphID = Fused->GlyphName;
+	Fused->GlyphAttribute = MainGlyph->GlyphAttribute;
+	Fused->MaxLevel = FMath::Max(1, MainGlyph->CurrentLevel);
+	Fused->CurrentLevel = MainGlyph->CurrentLevel;
+	Fused->Affixes = MainGlyph->Affixes;
+	Fused->AttackConfiguration = MainGlyph->AttackConfiguration;
+	Fused->SkillConfiguration = MainGlyph->SkillConfiguration;
+	Fused->MoveConfiguration = MainGlyph->MoveConfiguration;
+	Fused->GlyphType = EGlyphType::None;
+
+	if (MainOldType != EGlyphType::None)SlotContent(1, MainOldType);
+	if (SecondaryOldType != EGlyphType::None)SlotContent(1, SecondaryOldType);
+	MainGlyph->GlyphType = EGlyphType::None;
+	SecondaryGlyph->GlyphType = EGlyphType::None;
+
+	GlyphInventory.Add(Fused);
+
+	BindGlyph();
+
+	if (MainOldType != EGlyphType::None)OnGlyphTypeChange.Broadcast(EGlyphType::None, MainGlyph->GlyphName, MainOldType);
+	if (SecondaryOldType != EGlyphType::None)OnGlyphTypeChange.Broadcast(EGlyphType::None, SecondaryGlyph->GlyphName, SecondaryOldType);
+	OnGlyphInventoryChange.Broadcast(false, MainGlyph->GlyphName);
+	OnGlyphInventoryChange.Broadcast(false, SecondaryGlyph->GlyphName);
+	OnGlyphInventoryChange.Broadcast(true, Fused->GlyphName);
+	OnGlyphAcquired.Broadcast(Fused->GetGlyphID(), Fused->CurrentLevel);
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyphs fused: %s + %s -> %s (Level=%d, inventory=%d/%d)"),
+		*MainGlyph->GetGlyphID().ToString(), *SecondaryGlyph->GetGlyphID().ToString(),
+		*Fused->GetGlyphID().ToString(), Fused->CurrentLevel,
+		GlyphInventory.Num(), MaxGlyphInventorySize);
+
+	return Fused;
+}
+
+void UC_GlyphInventoryComponent::FinishPendingIntoInventory(UC_GlyphBase* OldGlyph, bool bReplaceOld)
+{
+	UC_GlyphBase* NewGlyph = PendingGlyph;
+	if (!IsValid(NewGlyph))return;
+
+	//D2-2：局部快照；失败路径恢复，不建通用事务框架
+	FGlyphInventorySnapshot Snapshot;
+	SaveInventorySnapshot(Snapshot);
+
+	const EGlyphType OldType = IsValid(OldGlyph) ? OldGlyph->GlyphType : EGlyphType::None;
+
+	UnbindGlyph();
+
+	if (IsValid(OldGlyph)) {
+		if (!GlyphInventory.RemoveSingle(OldGlyph)) {
+			RestoreInventorySnapshot(Snapshot);
+			BindGlyph();
+			UE_LOG(LogGlyph, Warning, TEXT("Pending resolution aborted: old glyph %s was not in inventory"),
+				*OldGlyph->GetGlyphID().ToString());
+			return;
+		}
+		if (OldType != EGlyphType::None)SlotContent(1, OldType);
+	}
+
+	GlyphInventory.Add(NewGlyph);
+
+	PendingGlyph = nullptr;
+	PendingDuplicateOf = nullptr;
+	PendingReason = EGlyphAcquireResult::Failed;
+
+	BindGlyph();
+
+	const FString OldGlyphID = IsValid(OldGlyph) ? OldGlyph->GetGlyphID().ToString() : FString(TEXT("None"));
+	UE_LOG(LogGlyph, Log, TEXT("Acquire resolved (%s): newID=%s Level=%d, oldID=%s"),
+		bReplaceOld ? TEXT("replace") : TEXT("discard"),
+		*NewGlyph->GetGlyphID().ToString(), NewGlyph->CurrentLevel, *OldGlyphID);
+
+	if (IsValid(OldGlyph)) {
+		OldGlyph->GlyphType = EGlyphType::None;
+		if (OldType != EGlyphType::None)OnGlyphTypeChange.Broadcast(EGlyphType::None, OldGlyph->GlyphName, OldType);
+		OnGlyphInventoryChange.Broadcast(false, OldGlyph->GlyphName);
+		ConvertGlyphToResonance(OldGlyph, bReplaceOld ? TEXT("duplicate: replace old") : TEXT("full: discard"));
+		OldGlyph->MarkAsGarbage();
+	}
+
+	OnGlyphInventoryChange.Broadcast(true, NewGlyph->GlyphName);
+	OnGlyphAcquired.Broadcast(NewGlyph->GetGlyphID(), NewGlyph->CurrentLevel);
+	OnGlyphAcquireResolved.Broadcast();
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::FindGlyphByID(FName GlyphID) const
+{
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory) {
+		if (IsValid(Glyph) && Glyph->GetGlyphID() == GlyphID)return Glyph;
+	}
+	return nullptr;
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::CreateConfiguredGlyph(TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level, const TArray<FGlyphAffix>& Affixes)
+{
+	UC_GlyphBase* Glyph = CreateGlyphInstance(GlyphClass);
+	if (!IsValid(Glyph))return nullptr;
+
+	Glyph->CurrentLevel = FMath::Clamp(Level, 1, FMath::Max(1, Glyph->MaxLevel));
+	Glyph->Affixes = Affixes;
+	Glyph->GlyphType = EGlyphType::None;
+	return Glyph;
+}
+
+void UC_GlyphInventoryComponent::SaveInventorySnapshot(FGlyphInventorySnapshot& OutSnapshot) const
+{
+	OutSnapshot.Inventory = GlyphInventory;
+
+	OutSnapshot.GlyphTypes.Reset();
+	OutSnapshot.GlyphTypes.Reserve(GlyphInventory.Num());
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory) {
+		OutSnapshot.GlyphTypes.Add(IsValid(Glyph) ? Glyph->GlyphType : EGlyphType::None);
+	}
+
+	OutSnapshot.AttackSlot = AttackSlot;
+	OutSnapshot.SkillSlot = SkillSlot;
+	OutSnapshot.MoveSlot = MoveSlot;
+}
+
+void UC_GlyphInventoryComponent::RestoreInventorySnapshot(const FGlyphInventorySnapshot& Snapshot)
+{
+	GlyphInventory = Snapshot.Inventory;
+
+	const int32 TypeCount = FMath::Min(Snapshot.GlyphTypes.Num(), GlyphInventory.Num());
+	for (int32 Index = 0; Index < TypeCount; ++Index) {
+		if (IsValid(GlyphInventory[Index]))GlyphInventory[Index]->GlyphType = Snapshot.GlyphTypes[Index];
+	}
+
+	AttackSlot = Snapshot.AttackSlot;
+	SkillSlot = Snapshot.SkillSlot;
+	MoveSlot = Snapshot.MoveSlot;
+}
+
+void UC_GlyphInventoryComponent::ConvertGlyphToResonance(UC_GlyphBase* Glyph, const TCHAR* Reason)
+{
+	if (!IsValid(Glyph))return;
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph converted to resonance: ID=%s Reason=%s"),
+		*Glyph->GetGlyphID().ToString(), Reason);
+	OnGlyphResonance.Broadcast(Glyph->GetGlyphID(), 1);
+}
+
+void UC_GlyphInventoryComponent::ClearPendingAcquisition()
+{
+	if (IsValid(PendingGlyph))PendingGlyph->MarkAsGarbage();
+	PendingGlyph = nullptr;
+	PendingDuplicateOf = nullptr;
+	PendingReason = EGlyphAcquireResult::Failed;
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::CreateGlyphInstance(TSubclassOf<UC_GlyphBase> GlyphClass)
@@ -357,6 +832,8 @@ void UC_GlyphInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickT
 			if(RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
 			RunningMontage = nullptr;
 			SettleCharge(RunningContext, GetWorld()->GetTimeSeconds() - ChargeStartTime);
+			//D2-1：蓄力结算后做最终钳制
+			ClampConfigurationContext(RunningContext);
 			UC_GlyphBase* Glyph = RunningGlyph.Get();
 			if (IsValid(Glyph)) {
 				Glyph->RunningConfiguration = RunningContext;
@@ -416,35 +893,65 @@ UC_GlyphBase* UC_GlyphInventoryComponent::SlotContent(int Operation, EGlyphType 
 
 void UC_GlyphInventoryComponent::BindGlyph()
 {
-	UC_GlyphBase* Base, *Variant;
-	Base = AttackSlot[0].Get();
-	Variant = AttackSlot[1].Get();
-	if (IsValid(Base) && IsValid(Variant))Base->OnBaseEvent.AddUObject(Variant, &UC_GlyphBase::BaseEventReceived);
+	//D2-3：融合事件路由
+	//- 融合放本位：主源事件 → 副源变位
+	//- 融合放变位：外部本位事件 → 副源变位
+	auto BindSlot = [](const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot)
+	{
+		UC_GlyphBase* Base = Slot[0].Get();
+		UC_GlyphBase* Variant = Slot[1].Get();
+		UC_GlyphBase* EventBase = Base;
+		UC_GlyphBase* EventVariant = Variant;
 
-	Base = SkillSlot[0].Get();
-	Variant = SkillSlot[1].Get();
-	if (IsValid(Base) && IsValid(Variant))Base->OnBaseEvent.AddUObject(Variant, &UC_GlyphBase::BaseEventReceived);
+		if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(Base))
+		{
+			EventBase = FusedBase->MainGlyph;
+			EventVariant = FusedBase->SecondaryGlyph;
+		}
+		else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(Variant))
+		{
+			EventVariant = FusedVariant->SecondaryGlyph;
+		}
 
-	Base = MoveSlot[0].Get();
-	Variant = MoveSlot[1].Get();
-	if (IsValid(Base) && IsValid(Variant))Base->OnBaseEvent.AddUObject(Variant, &UC_GlyphBase::BaseEventReceived);
+		if (IsValid(EventBase) && IsValid(EventVariant))
+		{
+			EventBase->OnBaseEvent.AddUObject(EventVariant, &UC_GlyphBase::BaseEventReceived);
+		}
+	};
 
+	BindSlot(AttackSlot);
+	BindSlot(SkillSlot);
+	BindSlot(MoveSlot);
 }
 
 void UC_GlyphInventoryComponent::UnbindGlyph()
 {
-	UC_GlyphBase* Base, * Variant;
-	Base = AttackSlot[0].Get();
-	Variant = AttackSlot[1].Get();
-	if (IsValid(Base) && IsValid(Variant))Base->OnBaseEvent.RemoveAll(Variant);
+	auto UnbindSlot = [](const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot)
+	{
+		UC_GlyphBase* Base = Slot[0].Get();
+		UC_GlyphBase* Variant = Slot[1].Get();
+		UC_GlyphBase* EventBase = Base;
+		UC_GlyphBase* EventVariant = Variant;
 
-	Base = SkillSlot[0].Get();
-	Variant = SkillSlot[1].Get();
-	if (IsValid(Base) && IsValid(Variant))Base->OnBaseEvent.RemoveAll(Variant);
+		if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(Base))
+		{
+			EventBase = FusedBase->MainGlyph;
+			EventVariant = FusedBase->SecondaryGlyph;
+		}
+		else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(Variant))
+		{
+			EventVariant = FusedVariant->SecondaryGlyph;
+		}
 
-	Base = MoveSlot[0].Get();
-	Variant = MoveSlot[1].Get();
-	if (IsValid(Base) && IsValid(Variant))Base->OnBaseEvent.RemoveAll(Variant);
+		if (IsValid(EventBase) && IsValid(EventVariant))
+		{
+			EventBase->OnBaseEvent.RemoveAll(EventVariant);
+		}
+	};
+
+	UnbindSlot(AttackSlot);
+	UnbindSlot(SkillSlot);
+	UnbindSlot(MoveSlot);
 }
 
 void UC_GlyphInventoryComponent::PlayChargeMontage(UAnimMontage* Montage, float Rate)

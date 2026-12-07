@@ -27,6 +27,70 @@ FName UC_GlyphBase::GetGlyphID() const
     return GlyphID.IsNone() ? GlyphName : GlyphID;
 }
 
+namespace
+{
+    //D2-1：变位写入禁止字段按“变位+字段”只 Warning 一次，避免 AI 每帧激活刷屏
+    void LogVariantWriteIgnored(const UC_GlyphBase* VariantGlyph, const TCHAR* FieldName, float OldValue, float NewValue)
+    {
+        static TSet<FString> WarnedKeys;
+        const FString Key = FString::Printf(TEXT("%s/%s"), *VariantGlyph->GetGlyphID().ToString(), FieldName);
+        if (WarnedKeys.Contains(Key)) {
+            UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: variant %s wrote %s (%.3f -> %.3f), ignored (repeat)"),
+                *VariantGlyph->GetGlyphID().ToString(), FieldName, OldValue, NewValue);
+            return;
+        }
+        WarnedKeys.Add(Key);
+        UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: variant %s wrote %s (%.3f -> %.3f), ignored (further repeats logged at Verbose)"),
+            *VariantGlyph->GetGlyphID().ToString(), FieldName, OldValue, NewValue);
+    }
+
+    //D2-1：按 §1.2 词条表应用单条词条
+    void ApplyGlyphAffix(FGlyphConfigurationContext& Context, const FGlyphAffix& Affix)
+    {
+        switch (Affix.AffixType) {
+        case EGlyphAffixType::Damage:            Context.Damage *= (1.f + Affix.Value); break;
+        case EGlyphAffixType::CooldownReduction: Context.Cooldown *= (1.f - Affix.Value); break;
+        case EGlyphAffixType::CollisionSize:     Context.CollisionSize *= (1.f + Affix.Value); break;
+        case EGlyphAffixType::SpawnActorDamage:  Context.SpawnActorContext.Damage *= (1.f + Affix.Value); break;
+        case EGlyphAffixType::EffectTime:        Context.EffectTime *= (1.f + Affix.Value); break;
+        case EGlyphAffixType::MoveFactor:        Context.MoveFactor *= (1.f + Affix.Value); break;
+        default: break;
+        }
+    }
+}
+
+void ClampConfigurationContext(FGlyphConfigurationContext& Context)
+{
+    //D2-1：§1.2 钳制；未使用的字段常为 0，这里按契约归一到合法范围
+    auto ClampNonNegative = [](float& Value, const TCHAR* FieldName)
+    {
+        if (Value < 0.f) {
+            UE_LOG(LogGlyph, Verbose, TEXT("ClampConfigurationContext: %s %.3f -> 0"), FieldName, Value);
+            Value = 0.f;
+        }
+    };
+
+    auto ClampPositiveVector = [](FVector& Value, const TCHAR* FieldName)
+    {
+        if (Value.X <= 0.f || Value.Y <= 0.f || Value.Z <= 0.f) {
+            UE_LOG(LogGlyph, Verbose, TEXT("ClampConfigurationContext: %s (%.3f, %.3f, %.3f) -> positive"),
+                FieldName, Value.X, Value.Y, Value.Z);
+            Value.X = FMath::Max(Value.X, 0.01f);
+            Value.Y = FMath::Max(Value.Y, 0.01f);
+            Value.Z = FMath::Max(Value.Z, 0.01f);
+        }
+    };
+
+    ClampNonNegative(Context.Cooldown, TEXT("Cooldown"));
+    ClampNonNegative(Context.Damage, TEXT("Damage"));
+    ClampPositiveVector(Context.CollisionSize, TEXT("CollisionSize"));
+    ClampNonNegative(Context.SpawnActorContext.Damage, TEXT("SpawnActorContext.Damage"));
+    ClampNonNegative(Context.SpawnActorContext.FireSpeed, TEXT("SpawnActorContext.FireSpeed"));
+    ClampPositiveVector(Context.SpawnActorContext.Size, TEXT("SpawnActorContext.Size"));
+    ClampNonNegative(Context.EffectTime, TEXT("EffectTime"));
+    ClampNonNegative(Context.MoveFactor, TEXT("MoveFactor"));
+}
+
 FGlyphConfigurationContext BuildRunningContext(
     const UC_GlyphBase* BaseGlyph,
     const UC_GlyphBase* VariantGlyph,
@@ -34,9 +98,6 @@ FGlyphConfigurationContext BuildRunningContext(
     int32 Level,
     const TArray<FGlyphAffix>& Affixes)
 {
-    //Affixes 在 D2 接入词条应用；当前保留参数以固定装配契约
-    (void)Affixes;
-
     FGlyphConfigurationContext Context;
     if (!IsValid(BaseGlyph)) {
         UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: BaseGlyph is invalid (SlotType=%d)"), static_cast<int32>(SlotType));
@@ -61,17 +122,38 @@ FGlyphConfigurationContext BuildRunningContext(
     Context.SpawnActorContext.Damage *= DamageMultipliers[LevelIndex];
     Context.EffectTime *= EffectTimeMultipliers[LevelIndex];
 
-    //3. 词条应用在 D2 接入，顺序保持在变位预处理之前
+    //3. 词条应用（顺序保持在变位预处理之前）
+    for (const FGlyphAffix& Affix : Affixes)ApplyGlyphAffix(Context, Affix);
 
-    //4. 变位预处理（PreProcessContext 为蓝图事件，非 const）
+    //4. 变位预处理（PreProcessContext 为蓝图事件，非 const）；Cooldown/MontageRate/BaseTags 禁止改写
     if (IsValid(VariantGlyph)) {
+        const float PreVariantCooldown = Context.Cooldown;
+        const float PreVariantMontageRate = Context.MontageRate;
+        const FGameplayTagContainer PreVariantBaseTags = Context.BaseTags;
+
         UC_GlyphBase* MutableVariant = const_cast<UC_GlyphBase*>(VariantGlyph);
         Context = MutableVariant->PreProcessContext(SlotType, Context);
+
+        if (!FMath::IsNearlyEqual(Context.Cooldown, PreVariantCooldown)) {
+            LogVariantWriteIgnored(VariantGlyph, TEXT("Cooldown"), PreVariantCooldown, Context.Cooldown);
+            Context.Cooldown = PreVariantCooldown;
+        }
+        if (!FMath::IsNearlyEqual(Context.MontageRate, PreVariantMontageRate)) {
+            LogVariantWriteIgnored(VariantGlyph, TEXT("MontageRate"), PreVariantMontageRate, Context.MontageRate);
+            Context.MontageRate = PreVariantMontageRate;
+        }
+        if (Context.BaseTags != PreVariantBaseTags) {
+            LogVariantWriteIgnored(VariantGlyph, TEXT("BaseTags"), 0.f, 0.f);
+            Context.BaseTags = PreVariantBaseTags;
+        }
     }
 
-    UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: Glyph=%s Slot=%d Level=%d Damage=%.2f SpawnDamage=%.2f EffectTime=%.2f"),
-        *BaseGlyph->GetGlyphID().ToString(), static_cast<int32>(SlotType), Level,
-        Context.Damage, Context.SpawnActorContext.Damage, Context.EffectTime);
+    //5. 钳制（蓄力结算在运行时完成后再调用一次）
+    ClampConfigurationContext(Context);
+
+    UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: Glyph=%s Slot=%d Level=%d Affixes=%d Damage=%.2f SpawnDamage=%.2f EffectTime=%.2f Cooldown=%.2f"),
+        *BaseGlyph->GetGlyphID().ToString(), static_cast<int32>(SlotType), Level, Affixes.Num(),
+        Context.Damage, Context.SpawnActorContext.Damage, Context.EffectTime, Context.Cooldown);
 
     return Context;
 }

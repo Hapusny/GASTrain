@@ -6,8 +6,11 @@
 #include "Enemy/C_EnemyBase.h"
 #include "Enemy/C_EnemyCharacter.h"
 #include "Enemy/C_GlyphMonsterCharacter.h"
+#include "Engine/DataTable.h"
 #include "Engine/TargetPoint.h"
+#include "Glyph/C_GlyphAffixData.h"
 #include "Glyph/C_GlyphBase.h"
+#include "Glyph/C_GlyphInventoryComponent.h"
 #include "Map/C_GameState.h"
 #include "GlyphLog.h"
 #include "Engine/World.h"
@@ -15,6 +18,7 @@
 #include "GameFramework/PlayerStart.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -37,7 +41,7 @@ namespace
 	}
 
 	//D1-4：加权无放回抽取；选中的类从池中移除，调用方需传入副本
-	TSubclassOf<UC_GlyphBase> DrawWeightedGlyph(TMap<TSubclassOf<UC_GlyphBase>, float>& Pool)
+	TSubclassOf<UC_GlyphBase> DrawWeightedGlyph(TMap<TSubclassOf<UC_GlyphBase>, float>& Pool, FRandomStream& Random)
 	{
 		float TotalWeight = 0.f;
 		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : Pool)
@@ -46,7 +50,7 @@ namespace
 		}
 		if (TotalWeight <= 0.f)return nullptr;
 
-		const float Roll = FMath::FRandRange(0.f, TotalWeight);
+		const float Roll = Random.FRandRange(0.f, TotalWeight);
 		float Accumulated = 0.f;
 		TSubclassOf<UC_GlyphBase> Selected = nullptr;
 		TSubclassOf<UC_GlyphBase> LastValid = nullptr;
@@ -88,16 +92,59 @@ AC_GameMode::AC_GameMode()
 {
 	//D1-2：默认每只小怪 6 枚刻印，保持现有敌人的行为
 	MobGlyphLevelWeights = { 0.f, 0.f, 0.f, 0.f, 0.f, 1.f };
+
+	//D2-2：词条表固定路径加载；D4 如需可改为 BP 配置
+	static ConstructorHelpers::FObjectFinder<UDataTable> AffixTableFinder(TEXT("/Game/Game/Data/DT_Affix"));
+	if (AffixTableFinder.Succeeded())AffixTable = AffixTableFinder.Object;
 }
 
 void AC_GameMode::BeginPlay()
 {
     Super::BeginPlay();
 
+	//D2-2：随机流初始化；非 0 种子可复现，0 表示每次启动随机
+	if (RandomSeed != 0)RandomStream.Initialize(RandomSeed);
+	else RandomStream.GenerateNewSeed();
+	UE_LOG(LogGlyph, Log, TEXT("GameMode random stream initialized: seed=%d"), RandomStream.GetInitialSeed());
+
     if (bAutoStartFlow)
     {
         StartFlow();
     }
+}
+
+void AC_GameMode::SetRandomSeed(int32 Seed)
+{
+	RandomStream.Initialize(Seed);
+	UE_LOG(LogGlyph, Log, TEXT("GameMode random stream reseeded: %d"), Seed);
+}
+
+void AC_GameMode::GrantPlayerGlyphDrop(TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level)
+{
+	UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
+	if (!IsValid(Inventory)) {
+		UE_LOG(LogGlyph, Warning, TEXT("GrantPlayerGlyphDrop rejected: player inventory not found (Class=%s)"),
+			*GetNameSafe(GlyphClass.Get()));
+		return;
+	}
+
+	TArray<FGlyphAffix> Affixes;
+	FGlyphAffix Affix;
+	if (RollGlyphAffix(AffixTable, CurrentLayer, RandomStream, Affix))Affixes.Add(Affix);
+
+	const EGlyphAcquireResult Result = Inventory->RequestAcquireGlyph(GlyphClass, Level, Affixes);
+	UE_LOG(LogGlyph, Log, TEXT("Player glyph drop: Class=%s Level=%d Affixes=%d Result=%d (inventory=%d/%d)"),
+		*GetNameSafe(GlyphClass.Get()), Level, Affixes.Num(), static_cast<int32>(Result),
+		Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize);
+}
+
+UC_GlyphInventoryComponent* AC_GameMode::GetPlayerGlyphInventory() const
+{
+	UWorld* World = GetWorld();
+	if (!IsValid(World))return nullptr;
+
+	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0);
+	return IsValid(PlayerPawn) ? PlayerPawn->FindComponentByClass<UC_GlyphInventoryComponent>() : nullptr;
 }
 
 void AC_GameMode::StartFlow()
@@ -206,12 +253,60 @@ void AC_GameMode::ForcePhase(EGamePhase NewPhase)
 
 void AC_GameMode::CompleteEpiphany()
 {
-    if (CurrentPhase != EGamePhase::Epiphany)
+    if (!bEpiphanyActive)return;
+
+    //D2-3：层末顿悟进入 Fall；波次中顿悟只结束界面并恢复当前波次
+    const bool bLayerEnd = bEpiphanyLayerEnd;
+    bEpiphanyActive = false;
+    bEpiphanyLayerEnd = false;
+
+    UE_LOG(LogGlyph, Log, TEXT("Epiphany completed: LayerEnd=%s Phase=%s"),
+        bLayerEnd ? TEXT("true") : TEXT("false"), *GetPhaseName(CurrentPhase));
+    OnEpiphanyEnded.Broadcast();
+
+    if (bLayerEnd && CurrentPhase == EGamePhase::Epiphany)
     {
+        SetPhase(EGamePhase::Fall);
+    }
+}
+
+void AC_GameMode::TriggerEpiphany(bool bLayerEnd)
+{
+    if (bEpiphanyActive)
+    {
+        UE_LOG(LogGlyph, Verbose, TEXT("Epiphany trigger ignored: already active (LayerEnd=%s)"),
+            bLayerEnd ? TEXT("true") : TEXT("false"));
         return;
     }
 
-    SetPhase(EGamePhase::Fall);
+    if (bLayerEnd)
+    {
+        bEpiphanyActive = true;
+        bEpiphanyLayerEnd = true;
+        SetPhase(EGamePhase::Epiphany);
+        return;
+    }
+
+    //D2-3：波次中顿悟不改变阶段；pending 获取未解决时跳过（不可攒）
+    UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
+    if (IsValid(Inventory) && Inventory->HasPendingAcquisition())
+    {
+        UE_LOG(LogGlyph, Log, TEXT("Mid-wave epiphany skipped: pending acquisition is unresolved"));
+        return;
+    }
+
+    if (!OnEpiphanyRequested.IsBound())
+    {
+        UE_LOG(LogGlyph, Log, TEXT("Mid-wave epiphany skipped: no epiphany UI listener bound"));
+        return;
+    }
+
+    bEpiphanyActive = true;
+    bEpiphanyLayerEnd = false;
+
+    UE_LOG(LogGlyph, Log, TEXT("Epiphany triggered mid-wave (Layer=%d Phase=%s)"),
+        CurrentLayer, *GetPhaseName(CurrentPhase));
+    OnEpiphanyRequested.Broadcast(false);
 }
 
 void AC_GameMode::HandlePlayerDeath()
@@ -310,8 +405,16 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
         break;
 
     case EGamePhase::Epiphany:
-        UE_LOG(LogGlyph, Log, TEXT("Epiphany: placeholder phase (D2 wires the UI)"));
-        if (EpiphanyPlaceholderDuration > 0.f)
+        bEpiphanyActive = true;
+        bEpiphanyLayerEnd = true;
+        UE_LOG(LogGlyph, Log, TEXT("Epiphany: Layer=%d UI=%s Placeholder=%.2fs"),
+            CurrentLayer, OnEpiphanyRequested.IsBound() ? TEXT("true") : TEXT("false"), EpiphanyPlaceholderDuration);
+
+        if (OnEpiphanyRequested.IsBound())
+        {
+            OnEpiphanyRequested.Broadcast(true);
+        }
+        else if (EpiphanyPlaceholderDuration > 0.f)
         {
             UWorld* World = GetWorld();
             if (IsValid(World))
@@ -321,6 +424,11 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
                     CompleteEpiphany();
                 }), EpiphanyPlaceholderDuration, false);
             }
+        }
+        else
+        {
+            //无 UI 且无占位时长：直接结束，避免流程卡死
+            CompleteEpiphany();
         }
         break;
 
@@ -502,7 +610,7 @@ void AC_GameMode::SpawnBoss()
         }
         else
         {
-            const float Roll = FMath::FRandRange(0.f, TotalSizeWeight);
+            const float Roll = RandomStream.FRandRange(0.f, TotalSizeWeight);
             float Accumulated = 0.f;
             int32 LastPositiveIndex = 0;
             bool bSizePicked = false;
@@ -536,14 +644,14 @@ void AC_GameMode::SpawnBoss()
     {
     case EBossSize::Small:
         SlotTypes.Add(EGlyphType::AttackBase);
-        if (FMath::FRand() < 0.5f)SlotTypes.Add(EGlyphType::SkillBase);
+        if (RandomStream.FRand() < 0.5f)SlotTypes.Add(EGlyphType::SkillBase);
         break;
 
     case EBossSize::Medium:
     case EBossSize::Large:
         SlotTypes.Add(EGlyphType::AttackBase);
         SlotTypes.Add(EGlyphType::SkillBase);
-        if (FMath::FRand() < 0.5f)SlotTypes.Add(EGlyphType::MoveBase);
+        if (RandomStream.FRand() < 0.5f)SlotTypes.Add(EGlyphType::MoveBase);
         break;
 
     case EBossSize::Giant:
@@ -608,7 +716,7 @@ void AC_GameMode::SpawnBoss()
 
     for (EGlyphType SlotType : SlotTypes)
     {
-        TSubclassOf<UC_GlyphBase> GlyphClass = DrawWeightedGlyph(DrawPool);
+        TSubclassOf<UC_GlyphBase> GlyphClass = DrawWeightedGlyph(DrawPool, RandomStream);
         if (!IsValid(GlyphClass.Get()))
         {
             UE_LOG(LogGlyph, Warning, TEXT("BossWave: draw pool exhausted before slot %d; remaining slots left empty"),
@@ -715,7 +823,7 @@ void AC_GameMode::ApplyBossResistances(AC_EnemyBase* Boss) const
     UE_LOG(LogGlyph, Log, TEXT("Boss resistances applied to %s: [%s]"), *GetNameSafe(Boss), *ResistanceLog);
 }
 
-TSubclassOf<AC_EnemyBase> AC_GameMode::PickMobClass(const FLayerConfig& Config) const
+TSubclassOf<AC_EnemyBase> AC_GameMode::PickMobClass(const FLayerConfig& Config)
 {
     float TotalWeight = 0.f;
     for (const TPair<TSubclassOf<AC_EnemyBase>, float>& Pair : Config.MobWeight)
@@ -727,7 +835,7 @@ TSubclassOf<AC_EnemyBase> AC_GameMode::PickMobClass(const FLayerConfig& Config) 
     }
     if (TotalWeight <= 0.f)return nullptr;
 
-    const float Roll = FMath::FRandRange(0.f, TotalWeight);
+    const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
     float Accumulated = 0.f;
     TSubclassOf<AC_EnemyBase> LastValid = nullptr;
 
@@ -746,7 +854,7 @@ TSubclassOf<AC_EnemyBase> AC_GameMode::PickMobClass(const FLayerConfig& Config) 
     return LastValid;
 }
 
-int32 AC_GameMode::RollMobGlyphLevel() const
+int32 AC_GameMode::RollMobGlyphLevel()
 {
     float TotalWeight = 0.f;
     for (float Weight : MobGlyphLevelWeights)
@@ -755,7 +863,7 @@ int32 AC_GameMode::RollMobGlyphLevel() const
     }
     if (TotalWeight <= 0.f)return 0;
 
-    const float Roll = FMath::FRandRange(0.f, TotalWeight);
+    const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
     float Accumulated = 0.f;
 
     for (int32 Index = 0; Index < MobGlyphLevelWeights.Num(); ++Index)
@@ -771,6 +879,78 @@ int32 AC_GameMode::RollMobGlyphLevel() const
     }
 
     return MobGlyphLevelWeights.Num();
+}
+
+void AC_GameMode::TryRollMobDrop()
+{
+    //D2-2：只有小怪波击杀掉落；Boss 走顿悟（D2-3）
+    if (CurrentPhase != EGamePhase::MobWave)return;
+    if (MobGlyphDropChance <= 0.f)return;
+
+    const float Roll = RandomStream.FRand();
+    if (Roll >= MobGlyphDropChance)
+    {
+        UE_LOG(LogGlyph, Verbose, TEXT("Mob drop roll: %.3f >= %.2f (no drop, Layer=%d)"),
+            Roll, MobGlyphDropChance, CurrentLayer);
+        return;
+    }
+
+    TSubclassOf<UC_GlyphBase> DropClass = PickDropGlyphClass();
+    if (!IsValid(DropClass.Get()))
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("Mob drop skipped: no valid glyph class in GlyphWeightPool"));
+        return;
+    }
+
+    UE_LOG(LogGlyph, Log, TEXT("Mob drop roll: %.3f < %.2f -> %s (Layer=%d)"),
+        Roll, MobGlyphDropChance, *GetNameSafe(DropClass.Get()), CurrentLayer);
+
+    GrantPlayerGlyphDrop(DropClass, 1);
+}
+
+void AC_GameMode::TryRollMobEpiphany()
+{
+    //D2-3：小怪波击杀 5% 触发；触发即用，不攒
+    if (CurrentPhase != EGamePhase::MobWave)return;
+    if (MobEpiphanyChance <= 0.f)return;
+
+    const float Roll = RandomStream.FRand();
+    if (Roll >= MobEpiphanyChance)
+    {
+        UE_LOG(LogGlyph, Verbose, TEXT("Mob epiphany roll: %.3f >= %.2f (no epiphany, Layer=%d)"),
+            Roll, MobEpiphanyChance, CurrentLayer);
+        return;
+    }
+
+    UE_LOG(LogGlyph, Log, TEXT("Mob epiphany roll: %.3f < %.2f (Layer=%d)"),
+        Roll, MobEpiphanyChance, CurrentLayer);
+    TriggerEpiphany(false);
+}
+
+TSubclassOf<UC_GlyphBase> AC_GameMode::PickDropGlyphClass()
+{
+    //D2-2：掉落不消耗权重池；类型权重与 Boss 抽取一致
+    float TotalWeight = 0.f;
+    for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
+    {
+        if (IsValid(Pair.Key.Get()) && Pair.Value > 0.f)TotalWeight += Pair.Value;
+    }
+    if (TotalWeight <= 0.f)return nullptr;
+
+    const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
+    float Accumulated = 0.f;
+    TSubclassOf<UC_GlyphBase> LastValid = nullptr;
+
+    for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
+    {
+        if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
+
+        LastValid = Pair.Key;
+        Accumulated += Pair.Value;
+        if (Roll <= Accumulated)return Pair.Key;
+    }
+
+    return LastValid;
 }
 
 FVector AC_GameMode::GetFlowOrigin() const
@@ -1074,6 +1254,13 @@ void AC_GameMode::RemoveEnemy(AC_EnemyBase* Enemy)
     UE_LOG(LogGlyph, Verbose, TEXT("Enemy removed: %s remaining=%d waveAlive=%d boss=%d"),
         *GetNameSafe(Enemy), GetEnemyCount(), GetAliveWaveEnemyCount(), bWasBoss ? 1 : 0);
 
+    //D2-2/D2-3：小怪击杀掉落与顿悟；放在阶段推进之前，最后一只小怪也能触发
+    if (bWasWaveEnemy)
+    {
+        TryRollMobDrop();
+        TryRollMobEpiphany();
+    }
+
     //D1-2：本波小怪清空推进到 Boss 转场
     if (CurrentPhase == EGamePhase::MobWave && bWasWaveEnemy && WaveSpawnedCount > 0 && GetAliveWaveEnemyCount() == 0)
     {
@@ -1083,6 +1270,6 @@ void AC_GameMode::RemoveEnemy(AC_EnemyBase* Enemy)
     else if (CurrentPhase == EGamePhase::BossWave && bWasBoss)
     {
         UE_LOG(LogGlyph, Log, TEXT("Boss defeated: %s (Layer=%d)"), *GetNameSafe(Enemy), CurrentLayer);
-        SetPhase(EGamePhase::Epiphany);
+        TriggerEpiphany(true);
     }
 }

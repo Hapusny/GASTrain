@@ -12,6 +12,21 @@ class UGameplayAbility;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGlyphInventoryChange,bool,bIsAdd,FName,GlyphName);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FGlyphTypeChange, EGlyphType,NewGlyphType , FName, GlyphName, EGlyphType, OldGlyphType);
 
+//D2-2：掉落获取结果；Duplicate/Full 时新刻印进入 pending，等待 UI 抉择
+UENUM(BlueprintType)
+enum class EGlyphAcquireResult : uint8
+{
+	Failed,
+	Added,
+	PendingDuplicate,
+	PendingFull
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGlyphAcquirePending);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGlyphAcquireResolved);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGlyphAcquired, FName, GlyphID, int32, Level);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGlyphResonanceGained, FName, GlyphID, int32, Amount);
+
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class GLYPH_API UC_GlyphInventoryComponent : public UActorComponent
 {
@@ -64,6 +79,69 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
 	UC_GlyphBase* GetGlyph(int32 Index) const;
 
+	//D2-2：掉落获取入口；重复/满库进入 pending，等待 UI 抉择
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	EGlyphAcquireResult RequestAcquireGlyph(TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level, const TArray<FGlyphAffix>& Affixes);
+
+	//D2-2：重复-保留旧（新刻印转残响）/ 换新（旧刻印转残响）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	void ResolvePendingKeepOld();
+
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	void ResolvePendingReplaceOld();
+
+	//D2-2：满库-舍弃指定刻印（转残响）后入库
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	void ResolvePendingDiscard(UC_GlyphBase* GlyphToDiscard);
+
+	//D2-2：满库-取消获取（不入残响）；重复获取必须二选一
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	void CancelPendingAcquisition();
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	bool HasPendingAcquisition() const { return IsValid(PendingGlyph); }
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	UC_GlyphBase* GetPendingGlyph() const { return PendingGlyph; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	EGlyphAcquireResult GetPendingReason() const { return PendingReason; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	UC_GlyphBase* GetPendingDuplicateOf() const { return PendingDuplicateOf; }
+
+	//D2-3：顿悟升级/融合
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	bool CanUpgradeGlyph(const UC_GlyphBase* Glyph) const;
+
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	bool UpgradeGlyph(UC_GlyphBase* TargetGlyph);
+
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	bool CanFuseGlyphs(const UC_GlyphBase* MainGlyph, const UC_GlyphBase* SecondaryGlyph, FString& OutReason) const;
+
+	//D2-3：两枚同级原始刻印 2→1；结果继承主源等级/词条，源不转残响
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	UC_GlyphBase* FuseGlyphs(UC_GlyphBase* MainGlyph, UC_GlyphBase* SecondaryGlyph);
+
+	//执行中（蓄力或 Ability 仍激活）的刻印不能融合
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
+	bool IsGlyphExecuting(const UC_GlyphBase* Glyph) const;
+
+	//D2-2：UI 事件；Acquired 只在掉落/解决后入库时触发
+	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory")
+	FGlyphAcquirePending OnGlyphAcquirePending;
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory")
+	FGlyphAcquireResolved OnGlyphAcquireResolved;
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory")
+	FGlyphAcquired OnGlyphAcquired;
+
+	//D2-4 接残响计数；D2-2 只广播转换事件
+	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory")
+	FGlyphResonanceGained OnGlyphResonance;
+
 protected:
 	UC_GlyphBase* CreateGlyphInstance(TSubclassOf<UC_GlyphBase> GlyphClass);
 
@@ -81,6 +159,44 @@ private:
 	TObjectPtr<UC_GlyphBase> DefaultMoveGlyph;
 
 	UC_GlyphBase* GetOrCreateDefaultGlyph(EGlyphType SlotType);
+
+	//D2-2：pending 获取状态；pending 期间阻塞其它获取与移除
+	UPROPERTY()
+	TObjectPtr<UC_GlyphBase> PendingGlyph;
+
+	UPROPERTY()
+	TObjectPtr<UC_GlyphBase> PendingDuplicateOf;
+
+	EGlyphAcquireResult PendingReason = EGlyphAcquireResult::Failed;
+
+	//D2-2：局部快照（库容 + 6 槽引用），仅用于重复/满库解决方案，不做通用事务
+	struct FGlyphInventorySnapshot
+	{
+		TArray<TObjectPtr<UC_GlyphBase>> Inventory;
+		TArray<EGlyphType> GlyphTypes;
+		TArray<TWeakObjectPtr<UC_GlyphBase>> AttackSlot;
+		TArray<TWeakObjectPtr<UC_GlyphBase>> SkillSlot;
+		TArray<TWeakObjectPtr<UC_GlyphBase>> MoveSlot;
+	};
+
+	void SaveInventorySnapshot(FGlyphInventorySnapshot& OutSnapshot) const;
+
+	void RestoreInventorySnapshot(const FGlyphInventorySnapshot& Snapshot);
+
+	UC_GlyphBase* FindGlyphByID(FName GlyphID) const;
+
+	bool IsGlyphInInventory(const UC_GlyphBase* Glyph) const;
+
+	UC_GlyphBase* CreateConfiguredGlyph(TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level, const TArray<FGlyphAffix>& Affixes);
+
+	void RemoveGlyphInternal(UC_GlyphBase* TargetGlyph);
+
+	void ConvertGlyphToResonance(UC_GlyphBase* Glyph, const TCHAR* Reason);
+
+	void ClearPendingAcquisition();
+
+	//解绑 → 清槽/改数组 → 重绑 → 广播
+	void FinishPendingIntoInventory(UC_GlyphBase* OldGlyph, bool bReplaceOld);
 
 	TArray<TWeakObjectPtr<UC_GlyphBase>>AttackSlot;
 

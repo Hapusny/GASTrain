@@ -6,7 +6,7 @@
 
 namespace
 {
-	FString GetAttributeName(EGlyphAttribute Attribute)
+	FString GetPheromoneAttributeName(EGlyphAttribute Attribute)
 	{
 		const UEnum* AttributeEnum = StaticEnum<EGlyphAttribute>();
 		return IsValid(AttributeEnum) ? AttributeEnum->GetNameStringByValue(static_cast<int64>(Attribute)) : TEXT("Unknown");
@@ -37,13 +37,13 @@ void AC_GameState::AddPheromone(EGlyphAttribute Attribute, float Amount)
     if (Attribute == EGlyphAttribute::None || Amount <= 0.f)
     {
         UE_LOG(LogGlyph, Verbose, TEXT("Pheromone add ignored: Attribute=%s Amount=%.2f"),
-            *GetAttributeName(Attribute), Amount);
+            *GetPheromoneAttributeName(Attribute), Amount);
         return;
     }
 
     PheromoneData.Add(Attribute, Amount);
     UE_LOG(LogGlyph, Verbose, TEXT("Pheromone added: %s +%.2f Total=%.2f"),
-        *GetAttributeName(Attribute), Amount, PheromoneData.TotalAmount);
+        *GetPheromoneAttributeName(Attribute), Amount, PheromoneData.TotalAmount);
 
     OnPheromoneChanged.Broadcast();
 }

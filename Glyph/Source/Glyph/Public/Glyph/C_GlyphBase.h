@@ -395,10 +395,13 @@ private:
 	void InitializeActorByContext(AC_GlyphSpawnActor* Actor,const FGlyphSpawnActorContext& Context);
 };
 
-//D0-3：唯一装配入口。当前接基础配置 → 等级缩放 → 变位预处理；词条应用与钳制在 D2 接入。
+//唯一装配入口。顺序：基础配置 → 等级缩放 → 词条 → 变位预处理 → 钳制（蓄力结算在运行时另接）。
 GLYPH_API FGlyphConfigurationContext BuildRunningContext(
 	const UC_GlyphBase* BaseGlyph,
 	const UC_GlyphBase* VariantGlyph,
 	EGlyphType SlotType,
 	int32 Level,
 	const TArray<FGlyphAffix>& Affixes);
+
+//D2-1：§1.2 最终钳制；装配末尾与蓄力结算后调用
+GLYPH_API void ClampConfigurationContext(FGlyphConfigurationContext& Context);

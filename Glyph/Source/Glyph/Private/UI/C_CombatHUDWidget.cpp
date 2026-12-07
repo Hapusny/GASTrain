@@ -111,6 +111,13 @@ void UC_CombatHUDWidget::BuildWidgetTree()
 	SkipSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 	SkipSlot->SetHorizontalAlignment(HAlign_Left);
 
+	//D2-2：获得刻印/残响提示行
+	NoticeText = CreateLabel(TEXT(""), 12, FLinearColor(0.6f, 1.f, 0.6f), true);
+	NoticeText->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* NoticeSlot = Column->AddChildToVerticalBox(NoticeText);
+	NoticeSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	NoticeSlot->SetHorizontalAlignment(HAlign_Left);
+
 	//D1-7：居中死亡遮罩
 	DeathOverlay = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CombatHUDDeathOverlay"));
 	DeathOverlay->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.75f));
@@ -178,6 +185,7 @@ void UC_CombatHUDWidget::NativeDestruct()
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(RefreshTimerHandle);
+		World->GetTimerManager().ClearTimer(NoticeTimerHandle);
 	}
 
 	if (AC_GameState* GameState = GetGlyphGameState())
@@ -199,6 +207,31 @@ void UC_CombatHUDWidget::HandleFlowChanged(EGamePhase NewPhase, int32 NewLayer)
 void UC_CombatHUDWidget::HandlePheromoneChanged()
 {
 	RefreshPheromone();
+}
+
+void UC_CombatHUDWidget::ShowNotice(const FString& Message, float Duration)
+{
+	if (!IsValid(NoticeText))return;
+
+	NoticeText->SetText(FText::FromString(Message));
+	NoticeText->SetVisibility(ESlateVisibility::Visible);
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World))return;
+
+	World->GetTimerManager().ClearTimer(NoticeTimerHandle);
+	if (Duration > 0.f)
+	{
+		World->GetTimerManager().SetTimer(NoticeTimerHandle,
+			FTimerDelegate::CreateUObject(this, &ThisClass::ClearNotice), Duration, false);
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("CombatHUD notice: %s"), *Message);
+}
+
+void UC_CombatHUDWidget::ClearNotice()
+{
+	if (IsValid(NoticeText))NoticeText->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 void UC_CombatHUDWidget::RefreshAll()

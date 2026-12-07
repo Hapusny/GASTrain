@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "Math/RandomStream.h"
 #include "Map/C_GameFlow.h"
 #include "Map/C_PheromoneData.h"
 #include "C_Pheromone.h"
@@ -13,7 +14,13 @@ class AC_EnemyBase;
 class AC_EnemyCharacter;
 class AC_GlyphMonsterCharacter;
 class ATargetPoint;
+class UDataTable;
 class UC_GlyphBase;
+class UC_GlyphInventoryComponent;
+
+//D2-3：顿悟请求/结束；bLayerEnd 区分 Boss 层末与波次中触发
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FEpiphanyRequested, bool, bLayerEnd);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FEpiphanyEnded);
 
 /**
  *
@@ -41,9 +48,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	void ForcePhase(EGamePhase NewPhase);
 
-	//D1-2：顿悟占位阶段结束；D2 接顿悟 UI 后由界面调用
+	//D2-3：顿悟结束；层末顿悟推进到 Fall，波次中顿悟只恢复当前波次
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	void CompleteEpiphany();
+
+	//D2-3：主动触发顿悟（小怪/Boss/调试）；bLayerEnd 控制完成后是否进入 Fall
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void TriggerEpiphany(bool bLayerEnd);
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	bool IsEpiphanyActive() const { return bEpiphanyActive; }
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GameMode|Flow")
+	FEpiphanyRequested OnEpiphanyRequested;
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GameMode|Flow")
+	FEpiphanyEnded OnEpiphanyEnded;
 
 	//D1-7：玩家死亡；任意活跃阶段可进入，重复调用忽略
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
@@ -88,6 +108,14 @@ public:
 
 	//D1-3：击杀归属；来源刻印元素有效时计入 GameState 账户
 	void AddPheromoneForKill(UClass* SourceGlyphClass);
+
+	//D2-2：重设游戏随机流；Glyph.Seed 使用
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void SetRandomSeed(int32 Seed);
+
+	//D2-2：掉落与调试共用入口；滚 1 条词条后请求玩家库存获取
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Drop")
+	void GrantPlayerGlyphDrop(TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level = 1);
 
 	//D1-3：Boss 波开始时吸收的快照，D1-4 用于生成 Boss
 	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|Pheromone")
@@ -182,6 +210,21 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Pheromone")
 	float PheromonePerKill = 1.f;
 
+	//D2-2：小怪掉落概率与词条表；构造默认加载 DT_Affix
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Drop")
+	float MobGlyphDropChance = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Drop")
+	TObjectPtr<UDataTable> AffixTable;
+
+	//D2-2：非 0 时作为随机流初始种子；0 表示每次启动随机
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	int32 RandomSeed = 0;
+
+	//D2-3：小怪击杀触发顿悟概率；Boss 击败固定 100%
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	float MobEpiphanyChance = 0.05f;
+
 private:
 	//D1-1：计数覆盖小怪与刻印怪
 	TArray<TWeakObjectPtr<AC_EnemyBase>>Enemys;
@@ -248,9 +291,26 @@ private:
 	//D1-4：按吸收快照写入 Boss 四元素抗性（占比 ×0.6）
 	void ApplyBossResistances(AC_EnemyBase* Boss) const;
 
-	TSubclassOf<AC_EnemyBase> PickMobClass(const FLayerConfig& Config) const;
+	TSubclassOf<AC_EnemyBase> PickMobClass(const FLayerConfig& Config);
 
-	int32 RollMobGlyphLevel() const;
+	int32 RollMobGlyphLevel();
+
+	//D2-2：小怪掉落（仅 MobWave）；滚概率 → 抽类 → 请求入库
+	void TryRollMobDrop();
+
+	//D2-3：小怪 5% 顿悟；pending 获取未解决时跳过（不可攒）
+	void TryRollMobEpiphany();
+
+	bool bEpiphanyActive = false;
+
+	bool bEpiphanyLayerEnd = false;
+
+	TSubclassOf<UC_GlyphBase> PickDropGlyphClass();
+
+	UC_GlyphInventoryComponent* GetPlayerGlyphInventory() const;
+
+	//D2-2：掉落/词条/Boss 抽取统一使用的随机流
+	FRandomStream RandomStream;
 
 	FVector GetFlowOrigin() const;
 
