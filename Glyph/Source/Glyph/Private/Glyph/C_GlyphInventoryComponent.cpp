@@ -7,8 +7,11 @@
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Character/C_BaseCharacter.h"
 #include "Ability/C_GameplayAbility.h"
+#include "Engine/World.h"
 #include "Glyph/C_FusedGlyph.h"
 #include "GlyphLog.h"
+#include "HAL/PlatformTime.h"
+#include "Map/C_GameMode.h"
 
 namespace
 {
@@ -668,6 +671,220 @@ UC_GlyphBase* UC_GlyphInventoryComponent::FuseGlyphs(UC_GlyphBase* MainGlyph, UC
 	return Fused;
 }
 
+bool UC_GlyphInventoryComponent::SavePreset()
+{
+	//D2-5：再次保存直接覆盖；仅捕获引用，不改变当前槽位
+	Preset = FGlyphSlotPreset();
+	Preset.bSaved = true;
+
+	const EGlyphType SlotTypes[] = {
+		EGlyphType::AttackBase, EGlyphType::AttackVariant,
+		EGlyphType::SkillBase, EGlyphType::SkillVariant,
+		EGlyphType::MoveBase, EGlyphType::MoveVariant
+	};
+
+	int32 OccupiedCount = 0;
+	for (EGlyphType SlotType : SlotTypes)
+	{
+		UC_GlyphBase* Content = SlotContent(0, SlotType);
+		FGlyphPresetSlot& Entry = Preset.Slots[static_cast<int32>(SlotType)];
+		Entry.Glyph = Content;
+		Entry.bWasOccupied = IsValid(Content);
+		if (Entry.bWasOccupied)++OccupiedCount;
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Preset saved: Slots=%d/6"), OccupiedCount);
+	OnGlyphPresetChanged.Broadcast();
+	return true;
+}
+
+bool UC_GlyphInventoryComponent::ValidatePreset(FString& OutReason) const
+{
+	OutReason.Reset();
+
+	const EGlyphType SlotTypes[] = {
+		EGlyphType::AttackBase, EGlyphType::AttackVariant,
+		EGlyphType::SkillBase, EGlyphType::SkillVariant,
+		EGlyphType::MoveBase, EGlyphType::MoveVariant
+	};
+
+	TSet<const UC_GlyphBase*> SeenGlyphs;
+	for (EGlyphType SlotType : SlotTypes)
+	{
+		const FGlyphPresetSlot& Entry = Preset.Slots[static_cast<int32>(SlotType)];
+		if (!Entry.bWasOccupied)continue;
+
+		const UC_GlyphBase* Glyph = Entry.Glyph.Get();
+		if (!IsValid(Glyph))
+		{
+			OutReason = TEXT("预设中的刻印已失效（已销毁）");
+			return false;
+		}
+
+		//融合源仍可能有效但已不在库容；舍弃/清除同样在此拒绝
+		if (!IsGlyphInInventory(Glyph))
+		{
+			OutReason = FString::Printf(TEXT("预设中的刻印 %s 已不在库容（可能被融合或舍弃）"),
+				*Glyph->GetGlyphID().ToString());
+			return false;
+		}
+
+		if (SeenGlyphs.Contains(Glyph))
+		{
+			OutReason = FString::Printf(TEXT("预设中刻印 %s 占用了多个槽位"),
+				*Glyph->GetGlyphID().ToString());
+			return false;
+		}
+		SeenGlyphs.Add(Glyph);
+	}
+
+	//D2-5：与 SetGlyphType 相同的融合槽位守卫
+	const EGlyphType BaseSlotTypes[] = {
+		EGlyphType::AttackBase, EGlyphType::SkillBase, EGlyphType::MoveBase
+	};
+	for (EGlyphType BaseType : BaseSlotTypes)
+	{
+		const FGlyphPresetSlot& BaseEntry = Preset.Slots[static_cast<int32>(BaseType)];
+		if (!BaseEntry.bWasOccupied)continue;
+		if (!Cast<UC_FusedGlyph>(BaseEntry.Glyph.Get()))continue;
+
+		const EGlyphType VariantType = GetVariantSlotType(BaseType);
+		if (VariantType != EGlyphType::None && Preset.Slots[static_cast<int32>(VariantType)].bWasOccupied)
+		{
+			OutReason = FString::Printf(TEXT("融合刻印 %s 所在功能槽的变位位必须为空"),
+				*BaseEntry.Glyph->GetGlyphID().ToString());
+			return false;
+		}
+	}
+
+	return true;
+}
+
+double UC_GlyphInventoryComponent::GetPresetNowSeconds() const
+{
+	if (const UWorld* World = GetWorld())
+	{
+		return World->GetTimeSeconds();
+	}
+
+	//自动化测试中的库存没有世界；用平台时间保证冷却仍可验证
+	return FPlatformTime::Seconds();
+}
+
+float UC_GlyphInventoryComponent::GetPresetCooldownRemaining() const
+{
+	if (PresetCooldownSeconds <= 0.f || PresetCooldownEndTime <= 0.0)return 0.f;
+
+	const double Remaining = PresetCooldownEndTime - GetPresetNowSeconds();
+	return static_cast<float>(FMath::Max(0.0, Remaining));
+}
+
+bool UC_GlyphInventoryComponent::CanApplyPreset(FString& OutReason) const
+{
+	if (!Preset.bSaved)
+	{
+		OutReason = TEXT("尚未保存预设");
+		return false;
+	}
+
+	const float Remaining = GetPresetCooldownRemaining();
+	if (Remaining > 0.f)
+	{
+		OutReason = FString::Printf(TEXT("瞬切冷却中：%.1f 秒"), Remaining);
+		return false;
+	}
+
+	return ValidatePreset(OutReason);
+}
+
+bool UC_GlyphInventoryComponent::ApplyPreset(FString& OutReason)
+{
+	if (!CanApplyPreset(OutReason))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ApplyPreset rejected: %s"), *OutReason);
+		return false;
+	}
+
+	OutReason.Reset();
+
+	const EGlyphType SlotTypes[] = {
+		EGlyphType::AttackBase, EGlyphType::AttackVariant,
+		EGlyphType::SkillBase, EGlyphType::SkillVariant,
+		EGlyphType::MoveBase, EGlyphType::MoveVariant
+	};
+
+	TMap<UC_GlyphBase*, EGlyphType> OldTypes;
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory)
+	{
+		if (IsValid(Glyph))OldTypes.Add(Glyph.Get(), Glyph->GlyphType);
+	}
+
+	//D2-5：校验在修改之前完成；保存快照用于异常路径回滚
+	FGlyphInventorySnapshot Snapshot;
+	SaveInventorySnapshot(Snapshot);
+
+	TArray<TPair<EGlyphType, UC_GlyphBase*>> Assignment;
+	for (EGlyphType SlotType : SlotTypes)
+	{
+		const FGlyphPresetSlot& Entry = Preset.Slots[static_cast<int32>(SlotType)];
+		if (!Entry.bWasOccupied)continue;
+
+		UC_GlyphBase* Glyph = Entry.Glyph.Get();
+		if (!IsValid(Glyph))
+		{
+			RestoreInventorySnapshot(Snapshot);
+			OutReason = TEXT("预设中的刻印在应用前失效");
+			return false;
+		}
+		Assignment.Emplace(SlotType, Glyph);
+	}
+
+	UnbindGlyph();
+
+	//清空全部 6 槽并重置库容内刻印的放置位，再原子写入预设
+	for (EGlyphType SlotType : SlotTypes)SlotContent(1, SlotType);
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory)
+	{
+		if (IsValid(Glyph))Glyph->GlyphType = EGlyphType::None;
+	}
+	for (const TPair<EGlyphType, UC_GlyphBase*>& Pair : Assignment)
+	{
+		SlotContent(2, Pair.Key, Pair.Value);
+		Pair.Value->GlyphType = Pair.Key;
+	}
+
+	BindGlyph();
+
+	int32 ChangedCount = 0;
+	for (const TObjectPtr<UC_GlyphBase>& Glyph : GlyphInventory)
+	{
+		if (!IsValid(Glyph))continue;
+
+		const EGlyphType OldType = OldTypes.FindRef(Glyph.Get());
+		const EGlyphType NewType = Glyph->GlyphType;
+		if (OldType == NewType)continue;
+
+		OnGlyphTypeChange.Broadcast(NewType, Glyph->GlyphName, OldType);
+		++ChangedCount;
+	}
+
+	PresetCooldownEndTime = GetPresetNowSeconds() + FMath::Max(0.f, PresetCooldownSeconds);
+	OnGlyphPresetChanged.Broadcast();
+
+	UE_LOG(LogGlyph, Log, TEXT("Preset applied: Slots=%d ChangedGlyphs=%d Cooldown=%.1fs"),
+		Assignment.Num(), ChangedCount, PresetCooldownSeconds);
+	return true;
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::GetPresetSlotContent(EGlyphType Type) const
+{
+	const int32 Index = static_cast<int32>(Type);
+	if (!Preset.bSaved || Index < 0 || Index >= UE_ARRAY_COUNT(Preset.Slots))return nullptr;
+
+	const FGlyphPresetSlot& Entry = Preset.Slots[Index];
+	return Entry.bWasOccupied ? Entry.Glyph.Get() : nullptr;
+}
+
 void UC_GlyphInventoryComponent::FinishPendingIntoInventory(UC_GlyphBase* OldGlyph, bool bReplaceOld)
 {
 	UC_GlyphBase* NewGlyph = PendingGlyph;
@@ -772,6 +989,16 @@ void UC_GlyphInventoryComponent::ConvertGlyphToResonance(UC_GlyphBase* Glyph, co
 
 	UE_LOG(LogGlyph, Log, TEXT("Glyph converted to resonance: ID=%s Reason=%s"),
 		*Glyph->GetGlyphID().ToString(), Reason);
+
+	//D2-4：只在主动放弃路径计入跨局元进度；测试环境无世界/GameMode 时跳过
+	if (UWorld* World = GetWorld())
+	{
+		if (AC_GameMode* GameMode = Cast<AC_GameMode>(World->GetAuthGameMode()))
+		{
+			GameMode->AddResonance(Glyph->GetGlyphID(), 1);
+		}
+	}
+
 	OnGlyphResonance.Broadcast(Glyph->GetGlyphID(), 1);
 }
 

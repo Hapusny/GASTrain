@@ -4,12 +4,17 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/TimerHandle.h"
 #include "C_UIComponent.generated.h"
 
 class UC_CombatHUDWidget;
 class UC_GlyphAcquisitionDialogWidget;
+class UC_GlyphCodexWidget;
+class UC_GlyphDetailWidget;
 class UC_GlyphEpiphanyWidget;
+class UC_GlyphInitialPoolWidget;
 class UC_GlyphInventoryWidget;
+class UC_GlyphPresetWidget;
 
 enum class EGlyphType : uint8;
 
@@ -55,6 +60,20 @@ public:
 	UFUNCTION()
 	void HideEpiphanyDialog();
 
+	//D2-4：初始池选择完成后关闭界面
+	UFUNCTION()
+	void HandleInitialPoolResolved();
+
+	//D2-4：图鉴（Glyph.Codex 调试命令入口）
+	UFUNCTION(BlueprintCallable, Category = "C|UI")
+	void ToggleCodex();
+
+	UFUNCTION(BlueprintCallable, Category = "C|UI")
+	void ShowCodex();
+
+	UFUNCTION()
+	void HideCodex();
+
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_GlyphInventoryWidget>GlyphInventoryWidgetClass;
 
@@ -70,6 +89,22 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_GlyphEpiphanyWidget> EpiphanyWidgetClass;
 
+	//D2-4：初始池选择界面；默认纯 C++ 控件树
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	TSubclassOf<UC_GlyphInitialPoolWidget> InitialPoolWidgetClass;
+
+	//D2-4：图鉴界面；默认纯 C++ 控件树
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	TSubclassOf<UC_GlyphCodexWidget> CodexWidgetClass;
+
+	//D2-5：预设面板；随库存菜单显示
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	TSubclassOf<UC_GlyphPresetWidget> PresetWidgetClass;
+
+	//D2-6：详情面板；随库存菜单显示
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	TSubclassOf<UC_GlyphDetailWidget> DetailWidgetClass;
+
 private:
 	UPROPERTY()
 	TObjectPtr<UC_GlyphInventoryWidget>GlyphInventoryWidget;
@@ -83,9 +118,38 @@ private:
 	UPROPERTY()
 	TObjectPtr<UC_GlyphEpiphanyWidget> EpiphanyWidget;
 
+	UPROPERTY()
+	TObjectPtr<UC_GlyphInitialPoolWidget> InitialPoolWidget;
+
+	UPROPERTY()
+	TObjectPtr<UC_GlyphCodexWidget> CodexWidget;
+
+	UPROPERTY()
+	TObjectPtr<UC_GlyphPresetWidget> PresetWidget;
+
+	UPROPERTY()
+	TObjectPtr<UC_GlyphDetailWidget> DetailWidget;
+
+	//D2-5/D2-6：模态弹窗期间隐藏预设/详情侧栏，关闭后按库存界面状态恢复
+	void SetMenuSidePanelsVisible(bool bVisible);
+
 	//D2-2：弹窗打开前游戏未暂停时，关闭后恢复
 	bool bPausedByDialog = false;
 
 	//D2-3：顿悟界面打开前游戏未暂停时，关闭后恢复
 	bool bPausedByEpiphany = false;
+
+	//D2-4
+	bool bPausedByInitialPool = false;
+
+	bool bPausedByCodex = false;
+
+	FTimerHandle InitialPoolTimer;
+
+	void TryShowInitialPoolDialog();
+
+	void ShowInitialPoolDialog();
+
+	//恢复暂停/鼠标/输入；库存界面仍打开时保持 GameAndUI
+	void RestoreGameplayInput();
 };

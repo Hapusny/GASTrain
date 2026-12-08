@@ -17,10 +17,46 @@ class ATargetPoint;
 class UDataTable;
 class UC_GlyphBase;
 class UC_GlyphInventoryComponent;
+class UGlyphSaveGame;
 
 //D2-3：顿悟请求/结束；bLayerEnd 区分 Boss 层末与波次中触发
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FEpiphanyRequested, bool, bLayerEnd);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FEpiphanyEnded);
+
+//D2-4：初始池选择完成（所选 + 随机 3 枚已入库）
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FInitialPoolResolved);
+
+//D2-4：初始池配置项；UnlockResonance=0 表示默认可用，>0 为总残响解锁阈值
+USTRUCT(BlueprintType)
+struct FGlyphInitialPoolEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|GameMode|InitialPool")
+	TSubclassOf<UC_GlyphBase> GlyphClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|GameMode|InitialPool")
+	int32 UnlockResonance = 0;
+};
+
+//D2-4：运行时初始池选项（含解锁状态）
+USTRUCT(BlueprintType)
+struct FGlyphInitialPoolOption
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|InitialPool")
+	TSubclassOf<UC_GlyphBase> GlyphClass;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|InitialPool")
+	FName GlyphID;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|InitialPool")
+	int32 UnlockResonance = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|InitialPool")
+	bool bUnlocked = true;
+};
 
 /**
  *
@@ -35,6 +71,9 @@ public:
 	AC_GameMode();
 
 	virtual void BeginPlay()override;
+
+	//D2-4：退出/关卡卸载时保存元进度
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason)override;
 
 	//D1-2：流程入口；bAutoStartFlow 为 true 时 BeginPlay 自动调用
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
@@ -91,6 +130,63 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Boss")
 	AC_EnemyBase* GetBossEnemy() const;
+
+	//D2-4：残响与元进度；AddResonance 由库存主动放弃路径调用
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	void AddResonance(FName GlyphID, int32 Amount = 1);
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	int32 GetResonanceCount(FName GlyphID) const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	int32 GetTotalResonance() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	bool IsInitialPoolUnlocked(FName GlyphID) const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	TArray<FGlyphInitialPoolOption> GetInitialPoolOptions() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	bool IsInitialPoolSelectionActive() const { return bInitialPoolSelectionActive; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	bool IsInitialPoolSelectionCompleted() const { return bInitialPoolSelectionCompleted; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	int32 GetMetaSaveVersion() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
+	bool AreHintsSeen() const;
+
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	void MarkHintsSeen();
+
+	//D2-4：开局初始池；UI 调用 Begin 显示，选择后 Confirm 入库
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	bool BeginInitialPoolSelection();
+
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	bool ConfirmInitialGlyph(TSubclassOf<UC_GlyphBase> GlyphClass);
+
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	bool ConfirmRandomInitialGlyph();
+
+	//D2-4：死亡/胜利/退出时调用；不每帧写盘
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	void SaveMetaProgress();
+
+	//D2-4：调试/验收用；解锁全部带阈值的初始池选项，返回新增数量
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	int32 UnlockAllInitialPoolOptions();
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GameMode|Meta")
+	FInitialPoolResolved OnInitialPoolResolved;
+
+	//调试命令/诊断用；返回的是 MetaSave 内部容器（空时返回空容器）
+	const TMap<FName, int32>& GetResonanceMap() const;
+
+	const TArray<FName>& GetUnlockedInitialPoolIDs() const;
 
 	//D1-2：阶段变化事件，供灯光/转场/黑场等 BP 表现使用
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|GameMode|Flow")
@@ -225,6 +321,22 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	float MobEpiphanyChance = 0.05f;
 
+	//D2-4：初始池选项；为空时按 GlyphWeightPool 自动生成（元素均衡默认 3 + 排序解锁）
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
+	TArray<FGlyphInitialPoolEntry> InitialPoolEntries;
+
+	//D2-4：默认选项数量（阈值=0）；超出部分按 InitialPoolUnlockThresholds 解锁
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
+	int32 InitialPoolDefaultCount = 3;
+
+	//D2-4：总残响解锁阈值，按升序对应剩余选项
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
+	TArray<int32> InitialPoolUnlockThresholds = { 1, 3 };
+
+	//D2-4：元进度存档槽位
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
+	FString MetaSaveSlotName = TEXT("GlyphMeta");
+
 private:
 	//D1-1：计数覆盖小怪与刻印怪
 	TArray<TWeakObjectPtr<AC_EnemyBase>>Enemys;
@@ -263,6 +375,25 @@ private:
 	bool bHasForcedBossSize = false;
 
 	EBossSize ForcedBossSize = EBossSize::Small;
+
+	//D2-4：元进度与初始池状态
+	UPROPERTY()
+	TObjectPtr<UGlyphSaveGame> MetaSave;
+
+	UPROPERTY()
+	TArray<FGlyphInitialPoolOption> ResolvedInitialPoolOptions;
+
+	bool bInitialPoolSelectionActive = false;
+
+	bool bInitialPoolSelectionCompleted = false;
+
+	void LoadMetaProgress();
+
+	void BuildInitialPoolOptions();
+
+	void RefreshInitialPoolUnlocks();
+
+	void GrantInitialGlyphs(TSubclassOf<UC_GlyphBase> ChosenClass);
 
 	void SetPhase(EGamePhase NewPhase);
 

@@ -12,6 +12,7 @@
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Map/C_GameState.h"
+#include "Map/C_GlyphSaveGame.h"
 #include "GlyphLog.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -107,10 +108,21 @@ void AC_GameMode::BeginPlay()
 	else RandomStream.GenerateNewSeed();
 	UE_LOG(LogGlyph, Log, TEXT("GameMode random stream initialized: seed=%d"), RandomStream.GetInitialSeed());
 
+	//D2-4：载入跨局元进度并构建初始池；选择弹窗由 UIComponent 在本帧稍后发起
+	LoadMetaProgress();
+	BuildInitialPoolOptions();
+
     if (bAutoStartFlow)
     {
         StartFlow();
     }
+}
+
+void AC_GameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	//D2-4：退出游戏/关卡卸载保存；不每帧写盘
+	SaveMetaProgress();
+	Super::EndPlay(EndPlayReason);
 }
 
 void AC_GameMode::SetRandomSeed(int32 Seed)
@@ -145,6 +157,434 @@ UC_GlyphInventoryComponent* AC_GameMode::GetPlayerGlyphInventory() const
 
 	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0);
 	return IsValid(PlayerPawn) ? PlayerPawn->FindComponentByClass<UC_GlyphInventoryComponent>() : nullptr;
+}
+
+void AC_GameMode::LoadMetaProgress()
+{
+	bool bLoaded = false;
+	MetaSave = UGlyphSaveGame::LoadFromSlot(MetaSaveSlotName, bLoaded);
+	UE_LOG(LogGlyph, Log, TEXT("Meta progress ready: Slot=%s Loaded=%s TotalResonance=%d"),
+		*MetaSaveSlotName, bLoaded ? TEXT("true") : TEXT("false"),
+		IsValid(MetaSave) ? MetaSave->GetTotalResonance() : 0);
+}
+
+void AC_GameMode::BuildInitialPoolOptions()
+{
+	ResolvedInitialPoolOptions.Reset();
+
+	//显式配置优先
+	if (InitialPoolEntries.Num() > 0)
+	{
+		TSet<FName> SeenIDs;
+		for (const FGlyphInitialPoolEntry& Entry : InitialPoolEntries)
+		{
+			UClass* GlyphClass = Entry.GlyphClass.Get();
+			const UC_GlyphBase* DefaultObject = IsValid(GlyphClass)
+				? GlyphClass->GetDefaultObject<UC_GlyphBase>()
+				: nullptr;
+			if (!IsValid(DefaultObject))
+			{
+				UE_LOG(LogGlyph, Warning, TEXT("InitialPool entry skipped: invalid GlyphClass"));
+				continue;
+			}
+
+			const FName GlyphID = DefaultObject->GetGlyphID();
+			if (GlyphID.IsNone() || SeenIDs.Contains(GlyphID))
+			{
+				UE_LOG(LogGlyph, Warning, TEXT("InitialPool entry skipped: invalid/duplicate ID=%s"),
+					*GlyphID.ToString());
+				continue;
+			}
+
+			SeenIDs.Add(GlyphID);
+			FGlyphInitialPoolOption Option;
+			Option.GlyphClass = Entry.GlyphClass;
+			Option.GlyphID = GlyphID;
+			Option.UnlockResonance = FMath::Max(0, Entry.UnlockResonance);
+			ResolvedInitialPoolOptions.Add(Option);
+		}
+	}
+
+	//未配置时从 GlyphWeightPool 自动生成：元素均衡默认选项 + 按 ID 排序的解锁选项
+	if (ResolvedInitialPoolOptions.Num() == 0)
+	{
+		TArray<UClass*> Classes;
+		TSet<FName> SeenIDs;
+		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
+		{
+			UClass* GlyphClass = Pair.Key.Get();
+			if (!IsValid(GlyphClass))continue;
+
+			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+			if (!IsValid(DefaultObject))continue;
+
+			const FName GlyphID = DefaultObject->GetGlyphID();
+			if (GlyphID.IsNone() || GlyphID == FName(TEXT("Base")))continue;
+			if (DefaultObject->GlyphAttribute == EGlyphAttribute::None)continue;
+			if (SeenIDs.Contains(GlyphID))continue;
+
+			SeenIDs.Add(GlyphID);
+			Classes.Add(GlyphClass);
+		}
+
+		Algo::SortBy(Classes, [](UClass* GlyphClass)
+		{
+			const UC_GlyphBase* DefaultObject = IsValid(GlyphClass)
+				? GlyphClass->GetDefaultObject<UC_GlyphBase>()
+				: nullptr;
+			return IsValid(DefaultObject) ? DefaultObject->GetGlyphID().ToString() : FString();
+		});
+
+		const int32 DefaultCount = FMath::Clamp(InitialPoolDefaultCount, 0, Classes.Num());
+		TSet<UClass*> UsedClasses;
+
+		//默认选项：火/水/风/土各取 1 枚，再按 ID 顺序补齐
+		const EGlyphAttribute PreferredAttributes[] = {
+			EGlyphAttribute::Fire,
+			EGlyphAttribute::Water,
+			EGlyphAttribute::Wind,
+			EGlyphAttribute::Soil
+		};
+		for (EGlyphAttribute Attribute : PreferredAttributes)
+		{
+			if (ResolvedInitialPoolOptions.Num() >= DefaultCount)break;
+
+			for (UClass* GlyphClass : Classes)
+			{
+				if (UsedClasses.Contains(GlyphClass))continue;
+
+				const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+				if (!IsValid(DefaultObject) || DefaultObject->GlyphAttribute != Attribute)continue;
+
+				FGlyphInitialPoolOption Option;
+				Option.GlyphClass = GlyphClass;
+				Option.GlyphID = DefaultObject->GetGlyphID();
+				Option.UnlockResonance = 0;
+				ResolvedInitialPoolOptions.Add(Option);
+				UsedClasses.Add(GlyphClass);
+				break;
+			}
+		}
+
+		for (UClass* GlyphClass : Classes)
+		{
+			if (ResolvedInitialPoolOptions.Num() >= DefaultCount)break;
+			if (UsedClasses.Contains(GlyphClass))continue;
+
+			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+			if (!IsValid(DefaultObject))continue;
+
+			FGlyphInitialPoolOption Option;
+			Option.GlyphClass = GlyphClass;
+			Option.GlyphID = DefaultObject->GetGlyphID();
+			Option.UnlockResonance = 0;
+			ResolvedInitialPoolOptions.Add(Option);
+			UsedClasses.Add(GlyphClass);
+		}
+
+		//解锁选项：按阈值升序对应剩余刻印
+		TArray<int32> Thresholds = InitialPoolUnlockThresholds;
+		Algo::Sort(Thresholds);
+		int32 ThresholdIndex = 0;
+		for (UClass* GlyphClass : Classes)
+		{
+			if (UsedClasses.Contains(GlyphClass))continue;
+			if (!Thresholds.IsValidIndex(ThresholdIndex))break;
+
+			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+			if (!IsValid(DefaultObject))continue;
+
+			FGlyphInitialPoolOption Option;
+			Option.GlyphClass = GlyphClass;
+			Option.GlyphID = DefaultObject->GetGlyphID();
+			Option.UnlockResonance = FMath::Max(1, Thresholds[ThresholdIndex]);
+			ResolvedInitialPoolOptions.Add(Option);
+			UsedClasses.Add(GlyphClass);
+			++ThresholdIndex;
+		}
+	}
+
+	RefreshInitialPoolUnlocks();
+
+	const int32 DefaultCount = ResolvedInitialPoolOptions.FilterByPredicate(
+		[](const FGlyphInitialPoolOption& Option) { return Option.UnlockResonance <= 0; }).Num();
+	const int32 UnlockedCount = ResolvedInitialPoolOptions.FilterByPredicate(
+		[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num();
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool options built: Total=%d Default=%d Unlocked=%d"),
+		ResolvedInitialPoolOptions.Num(), DefaultCount, UnlockedCount);
+
+	if (ResolvedInitialPoolOptions.Num() < 4)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("Initial pool has only %d options; 4 starting glyphs may not be grantable (configure GlyphWeightPool or InitialPoolEntries)"),
+			ResolvedInitialPoolOptions.Num());
+	}
+}
+
+void AC_GameMode::RefreshInitialPoolUnlocks()
+{
+	const int32 TotalResonance = IsValid(MetaSave) ? MetaSave->GetTotalResonance() : 0;
+
+	for (FGlyphInitialPoolOption& Option : ResolvedInitialPoolOptions)
+	{
+		if (Option.UnlockResonance > 0 && IsValid(MetaSave)
+			&& TotalResonance >= Option.UnlockResonance
+			&& !MetaSave->UnlockedInitialPool.Contains(Option.GlyphID))
+		{
+			MetaSave->UnlockedInitialPool.Add(Option.GlyphID);
+			UE_LOG(LogGlyph, Log, TEXT("Initial pool unlocked: ID=%s Threshold=%d TotalResonance=%d"),
+				*Option.GlyphID.ToString(), Option.UnlockResonance, TotalResonance);
+		}
+
+		Option.bUnlocked = Option.UnlockResonance <= 0
+			|| (IsValid(MetaSave) && MetaSave->IsUnlockedForInitialPool(Option.GlyphID));
+	}
+}
+
+void AC_GameMode::AddResonance(FName GlyphID, int32 Amount)
+{
+	if (!IsValid(MetaSave))LoadMetaProgress();
+	if (!IsValid(MetaSave) || !MetaSave->AddResonance(GlyphID, Amount))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("AddResonance rejected: ID=%s Amount=%d"), *GlyphID.ToString(), Amount);
+		return;
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Resonance added: ID=%s Amount=%d TotalResonance=%d"),
+		*GlyphID.ToString(), Amount, MetaSave->GetTotalResonance());
+	RefreshInitialPoolUnlocks();
+}
+
+int32 AC_GameMode::GetResonanceCount(FName GlyphID) const
+{
+	return IsValid(MetaSave) ? MetaSave->GetResonance(GlyphID) : 0;
+}
+
+int32 AC_GameMode::GetTotalResonance() const
+{
+	return IsValid(MetaSave) ? MetaSave->GetTotalResonance() : 0;
+}
+
+bool AC_GameMode::IsInitialPoolUnlocked(FName GlyphID) const
+{
+	const FGlyphInitialPoolOption* Option = ResolvedInitialPoolOptions.FindByPredicate(
+		[GlyphID](const FGlyphInitialPoolOption& Entry) { return Entry.GlyphID == GlyphID; });
+	if (!Option)return false;
+
+	if (Option->UnlockResonance <= 0)return true;
+	if (IsValid(MetaSave) && MetaSave->IsUnlockedForInitialPool(GlyphID))return true;
+	return GetTotalResonance() >= Option->UnlockResonance;
+}
+
+TArray<FGlyphInitialPoolOption> AC_GameMode::GetInitialPoolOptions() const
+{
+	return ResolvedInitialPoolOptions;
+}
+
+int32 AC_GameMode::GetMetaSaveVersion() const
+{
+	return IsValid(MetaSave) ? MetaSave->SaveVersion : 0;
+}
+
+bool AC_GameMode::AreHintsSeen() const
+{
+	return IsValid(MetaSave) && MetaSave->bHintsSeen;
+}
+
+void AC_GameMode::MarkHintsSeen()
+{
+	if (!IsValid(MetaSave))LoadMetaProgress();
+	if (!IsValid(MetaSave))return;
+
+	MetaSave->bHintsSeen = true;
+	UE_LOG(LogGlyph, Log, TEXT("Hints marked seen (saved at next save point)"));
+}
+
+const TMap<FName, int32>& AC_GameMode::GetResonanceMap() const
+{
+	static const TMap<FName, int32> EmptyMap;
+	return IsValid(MetaSave) ? MetaSave->Resonance : EmptyMap;
+}
+
+const TArray<FName>& AC_GameMode::GetUnlockedInitialPoolIDs() const
+{
+	static const TArray<FName> EmptyArray;
+	return IsValid(MetaSave) ? MetaSave->UnlockedInitialPool : EmptyArray;
+}
+
+bool AC_GameMode::BeginInitialPoolSelection()
+{
+	if (bInitialPoolSelectionCompleted)
+	{
+		UE_LOG(LogGlyph, Verbose, TEXT("Initial pool selection already completed"));
+		return false;
+	}
+	if (bInitialPoolSelectionActive)return true;
+
+	if (ResolvedInitialPoolOptions.Num() == 0)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("Initial pool selection skipped: no options are available"));
+		bInitialPoolSelectionCompleted = true;
+		OnInitialPoolResolved.Broadcast();
+		return false;
+	}
+
+	UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
+	if (!IsValid(Inventory))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("Initial pool selection deferred: player inventory not found"));
+		return false;
+	}
+
+	//D2-4：起手 4 枚由初始池发放；BP 中已有起手 AddGlyph 时给出明确告警
+	if (Inventory->GetGlyphCount() > 0)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("Initial pool selection: player already owns %d glyphs; remove BP starting grants (expected empty inventory)"),
+			Inventory->GetGlyphCount());
+	}
+
+	bInitialPoolSelectionActive = true;
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool selection started: Options=%d TotalResonance=%d Unlocked=%d"),
+		ResolvedInitialPoolOptions.Num(), GetTotalResonance(),
+		ResolvedInitialPoolOptions.FilterByPredicate(
+			[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num());
+	return true;
+}
+
+bool AC_GameMode::ConfirmInitialGlyph(TSubclassOf<UC_GlyphBase> GlyphClass)
+{
+	if (!bInitialPoolSelectionActive)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmInitialGlyph rejected: no active initial pool selection"));
+		return false;
+	}
+
+	UClass* GlyphClassPtr = GlyphClass.Get();
+	const UC_GlyphBase* DefaultObject = IsValid(GlyphClassPtr)
+		? GlyphClassPtr->GetDefaultObject<UC_GlyphBase>()
+		: nullptr;
+	if (!IsValid(DefaultObject))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmInitialGlyph rejected: invalid glyph class"));
+		return false;
+	}
+
+	const FName GlyphID = DefaultObject->GetGlyphID();
+	const bool bIsOption = ResolvedInitialPoolOptions.ContainsByPredicate(
+		[GlyphID](const FGlyphInitialPoolOption& Option) { return Option.GlyphID == GlyphID; });
+	if (!bIsOption)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmInitialGlyph rejected: %s is not an initial pool option"),
+			*GlyphID.ToString());
+		return false;
+	}
+	if (!IsInitialPoolUnlocked(GlyphID))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmInitialGlyph rejected: %s is locked"), *GlyphID.ToString());
+		return false;
+	}
+
+	UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
+	if (!IsValid(Inventory))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmInitialGlyph rejected: player inventory not found"));
+		return false;
+	}
+
+	GrantInitialGlyphs(GlyphClass);
+
+	bInitialPoolSelectionActive = false;
+	bInitialPoolSelectionCompleted = true;
+
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool resolved: Chosen=%s Inventory=%d/%d"),
+		*GlyphID.ToString(), Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize);
+	OnInitialPoolResolved.Broadcast();
+	return true;
+}
+
+bool AC_GameMode::ConfirmRandomInitialGlyph()
+{
+	if (!bInitialPoolSelectionActive)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmRandomInitialGlyph rejected: no active initial pool selection"));
+		return false;
+	}
+
+	TArray<TSubclassOf<UC_GlyphBase>> Available;
+	for (const FGlyphInitialPoolOption& Option : ResolvedInitialPoolOptions)
+	{
+		if (Option.bUnlocked && IsValid(Option.GlyphClass.Get()))Available.Add(Option.GlyphClass);
+	}
+	if (Available.Num() == 0)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ConfirmRandomInitialGlyph rejected: no unlocked options"));
+		return false;
+	}
+
+	const int32 Index = RandomStream.RandRange(0, Available.Num() - 1);
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool random pick: Index=%d/%d Class=%s"),
+		Index + 1, Available.Num(), *GetNameSafe(Available[Index].Get()));
+	return ConfirmInitialGlyph(Available[Index]);
+}
+
+void AC_GameMode::GrantInitialGlyphs(TSubclassOf<UC_GlyphBase> ChosenClass)
+{
+	UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
+	if (!IsValid(Inventory))return;
+
+	int32 GrantedCount = 0;
+	if (IsValid(Inventory->AddGlyph(ChosenClass))) ++GrantedCount;
+
+	//随机 3 枚：同一权重池无放回抽取，排除已选刻印
+	TMap<TSubclassOf<UC_GlyphBase>, float> RandomPool = GlyphWeightPool;
+	RandomPool.Remove(ChosenClass);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const TSubclassOf<UC_GlyphBase> RandomClass = DrawWeightedGlyph(RandomPool, RandomStream);
+		if (!IsValid(RandomClass.Get()))
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("Initial pool random grant stopped at %d/3: pool exhausted"), Index);
+			break;
+		}
+
+		if (IsValid(Inventory->AddGlyph(RandomClass))) ++GrantedCount;
+		else
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("Initial pool random grant failed: %s (duplicate or inventory full)"),
+				*GetNameSafe(RandomClass.Get()));
+		}
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool granted: Count=%d Inventory=%d/%d"),
+		GrantedCount, Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize);
+}
+
+void AC_GameMode::SaveMetaProgress()
+{
+	if (!IsValid(MetaSave))LoadMetaProgress();
+	if (!IsValid(MetaSave))return;
+
+	MetaSave->SaveToSlot(MetaSaveSlotName);
+}
+
+int32 AC_GameMode::UnlockAllInitialPoolOptions()
+{
+	if (!IsValid(MetaSave))LoadMetaProgress();
+	if (!IsValid(MetaSave))return 0;
+
+	int32 NewlyUnlocked = 0;
+	for (const FGlyphInitialPoolOption& Option : ResolvedInitialPoolOptions)
+	{
+		if (Option.UnlockResonance <= 0)continue;
+		if (MetaSave->UnlockedInitialPool.Contains(Option.GlyphID))continue;
+
+		MetaSave->UnlockedInitialPool.Add(Option.GlyphID);
+		++NewlyUnlocked;
+	}
+
+	RefreshInitialPoolUnlocks();
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool unlock all: NewlyUnlocked=%d TotalUnlocked=%d"),
+		NewlyUnlocked, MetaSave->UnlockedInitialPool.Num());
+	return NewlyUnlocked;
 }
 
 void AC_GameMode::StartFlow()
@@ -321,6 +761,9 @@ void AC_GameMode::HandlePlayerDeath()
 		*GetPhaseName(CurrentPhase), CurrentLayer);
 
 	SetPhase(EGamePhase::PlayerDeath);
+
+	//D2-4：本轮死亡保存元进度
+	SaveMetaProgress();
 }
 
 void AC_GameMode::RequestRestart()
@@ -455,6 +898,8 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
 
     case EGamePhase::Victory:
         UE_LOG(LogGlyph, Log, TEXT("Victory: Layer=%d/%d"), CurrentLayer, GetLayerCount());
+        //D2-4：本轮胜利保存元进度
+        SaveMetaProgress();
         break;
 
     case EGamePhase::PlayerDeath:
@@ -1111,6 +1556,56 @@ bool AC_GameMode::ValidateFlowConfig(TArray<FString>& OutWarnings) const
     {
         OutWarnings.Add(FString::Printf(TEXT("No actor tagged '%s'; boss falls back to origin + BossSpawnOffset"),
             *BossSpawnPointTag.ToString()));
+    }
+
+    //D2-4：元进度/初始池只读检查
+    if (!IsValid(MetaSave))
+    {
+        OutWarnings.Add(TEXT("Meta progress is not loaded"));
+    }
+    else
+    {
+        for (const TPair<FName, int32>& Pair : MetaSave->Resonance)
+        {
+            if (Pair.Value < 0)
+            {
+                OutWarnings.Add(FString::Printf(TEXT("Meta resonance for %s is negative (%d)"),
+                    *Pair.Key.ToString(), Pair.Value));
+            }
+        }
+
+        for (const FName& UnlockedID : MetaSave->UnlockedInitialPool)
+        {
+            const bool bKnownOption = ResolvedInitialPoolOptions.ContainsByPredicate(
+                [&UnlockedID](const FGlyphInitialPoolOption& Option) { return Option.GlyphID == UnlockedID; });
+            if (!bKnownOption)
+            {
+                OutWarnings.Add(FString::Printf(TEXT("Meta unlocked glyph %s is not an initial pool option"),
+                    *UnlockedID.ToString()));
+            }
+        }
+    }
+
+    if (ResolvedInitialPoolOptions.Num() == 0)
+    {
+        OutWarnings.Add(TEXT("Initial pool has no options; the starting selection will be skipped"));
+    }
+    else
+    {
+        const int32 DefaultOptionCount = ResolvedInitialPoolOptions.FilterByPredicate(
+            [](const FGlyphInitialPoolOption& Option) { return Option.UnlockResonance <= 0; }).Num();
+        if (DefaultOptionCount == 0)
+        {
+            OutWarnings.Add(TEXT("Initial pool has no default (threshold 0) option"));
+        }
+    }
+
+    for (int32 Threshold : InitialPoolUnlockThresholds)
+    {
+        if (Threshold <= 0)
+        {
+            OutWarnings.Add(FString::Printf(TEXT("InitialPoolUnlockThresholds contains non-positive value %d"), Threshold));
+        }
     }
 
     for (const FString& Warning : OutWarnings)

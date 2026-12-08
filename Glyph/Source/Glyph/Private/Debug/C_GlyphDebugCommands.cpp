@@ -18,6 +18,8 @@
 #include "Map/C_GameMode.h"
 #include "Map/C_GameFlow.h"
 #include "Map/C_GameState.h"
+#include "Player/C_PlayerCharacter.h"
+#include "UI/C_UIComponent.h"
 #include "GlyphLog.h"
 
 //D0-6：调试控制台命令，仅非 Shipping 构建注册；玩法逻辑不依赖本文件
@@ -554,6 +556,43 @@ namespace GlyphDebugCommands
 		return false;
 	}
 
+	//D2-5：解析放置位名称（AttackBase/AttackVariant/...）
+	bool ParseGlyphSlotType(const FString& Query, EGlyphType& OutType)
+	{
+		const UEnum* SlotEnum = StaticEnum<EGlyphType>();
+		if (!IsValid(SlotEnum) || Query.IsEmpty())return false;
+
+		for (int32 Index = 0; Index < SlotEnum->NumEnums(); ++Index)
+		{
+			const FString EnumName = SlotEnum->GetNameStringByIndex(Index);
+
+			FString ShortName = EnumName;
+			int32 SeparatorIndex = INDEX_NONE;
+			if (EnumName.FindLastChar(TEXT(':'), SeparatorIndex))
+			{
+				ShortName = EnumName.Mid(SeparatorIndex + 1);
+			}
+
+			if (Query.Equals(ShortName, ESearchCase::IgnoreCase) || Query.Equals(EnumName, ESearchCase::IgnoreCase))
+			{
+				OutType = static_cast<EGlyphType>(SlotEnum->GetValueByIndex(Index));
+				return true;
+			}
+		}
+		return false;
+	}
+
+	FString GetGlyphSlotName(EGlyphType Type)
+	{
+		const UEnum* SlotEnum = StaticEnum<EGlyphType>();
+		const FString FullName = IsValid(SlotEnum)
+			? SlotEnum->GetNameStringByValue(static_cast<int64>(Type))
+			: FString(TEXT("Unknown"));
+
+		int32 SeparatorIndex = INDEX_NONE;
+		return FullName.FindLastChar(TEXT(':'), SeparatorIndex) ? FullName.Mid(SeparatorIndex + 1) : FullName;
+	}
+
 	bool ParseBossSize(const FString& Query, EBossSize& OutSize)
 	{
 		const UEnum* SizeEnum = StaticEnum<EBossSize>();
@@ -697,9 +736,343 @@ namespace GlyphDebugCommands
 		}
 	}
 
+	//D2-4：初始池查看/完成（List|Auto|<GlyphID>）
+	void HandleInitialPool(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.InitialPool: C_GameMode not found"), false);
+			return;
+		}
+
+		const TArray<FGlyphInitialPoolOption> Options = GameMode->GetInitialPoolOptions();
+		const FString Mode = Args.Num() > 0 ? Args[0] : FString(TEXT("List"));
+
+		if (Mode.Equals(TEXT("List"), ESearchCase::IgnoreCase))
+		{
+			UE_LOG(LogGlyph, Log, TEXT("Glyph.InitialPool: Options=%d TotalResonance=%d Active=%s Completed=%s"),
+				Options.Num(), GameMode->GetTotalResonance(),
+				GameMode->IsInitialPoolSelectionActive() ? TEXT("true") : TEXT("false"),
+				GameMode->IsInitialPoolSelectionCompleted() ? TEXT("true") : TEXT("false"));
+
+			for (const FGlyphInitialPoolOption& Option : Options)
+			{
+				UE_LOG(LogGlyph, Log, TEXT("  InitialPool %s Threshold=%d Unlocked=%s Class=%s"),
+					*Option.GlyphID.ToString(), Option.UnlockResonance,
+					Option.bUnlocked ? TEXT("true") : TEXT("false"),
+					*GetNameSafe(Option.GlyphClass.Get()));
+			}
+
+			const int32 UnlockedCount = Options.FilterByPredicate(
+				[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num();
+			Report(FString::Printf(TEXT("Glyph.InitialPool: %d options, %d unlocked, total resonance %d"),
+				Options.Num(), UnlockedCount, GameMode->GetTotalResonance()), Options.Num() > 0);
+			return;
+		}
+
+		if (GameMode->IsInitialPoolSelectionCompleted())
+		{
+			Report(TEXT("Glyph.InitialPool: selection already completed"), false);
+			return;
+		}
+
+		if (!GameMode->IsInitialPoolSelectionActive() && !GameMode->BeginInitialPoolSelection())
+		{
+			Report(TEXT("Glyph.InitialPool: could not begin selection (inventory/GlyphWeightPool unavailable)"), false);
+			return;
+		}
+
+		bool bSuccess = false;
+		if (Mode.Equals(TEXT("Auto"), ESearchCase::IgnoreCase))
+		{
+			bSuccess = GameMode->ConfirmRandomInitialGlyph();
+		}
+		else
+		{
+			const FGlyphInitialPoolOption* Found = Options.FindByPredicate([&Mode](const FGlyphInitialPoolOption& Option)
+			{
+				const UClass* GlyphClass = Option.GlyphClass.Get();
+				const UC_GlyphBase* DefaultObject = IsValid(GlyphClass)
+					? GlyphClass->GetDefaultObject<UC_GlyphBase>()
+					: nullptr;
+
+				return Option.GlyphID.ToString().Equals(Mode, ESearchCase::IgnoreCase)
+					|| (IsValid(GlyphClass) && GlyphClass->GetName().Equals(Mode, ESearchCase::IgnoreCase))
+					|| (IsValid(GlyphClass) && GlyphClass->GetName().Equals(Mode + TEXT("_C"), ESearchCase::IgnoreCase))
+					|| (IsValid(DefaultObject) && DefaultObject->GlyphName.ToString().Equals(Mode, ESearchCase::IgnoreCase));
+			});
+
+			if (!Found)
+			{
+				Report(FString::Printf(TEXT("Glyph.InitialPool: '%s' is not an initial pool option"), *Mode), false);
+				return;
+			}
+			bSuccess = GameMode->ConfirmInitialGlyph(Found->GlyphClass);
+		}
+
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		Report(FString::Printf(TEXT("Glyph.InitialPool: %s (inventory=%d/%d)"),
+			bSuccess ? TEXT("resolved") : TEXT("failed"),
+			IsValid(Inventory) ? Inventory->GetGlyphCount() : -1,
+			UC_GlyphInventoryComponent::MaxGlyphInventorySize), bSuccess);
+	}
+
+	//D2-4：图鉴开关
+	void HandleCodex(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.Codex: world is invalid"), false);
+			return;
+		}
+
+		AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(World, 0));
+		UC_UIComponent* UIComponent = IsValid(PlayerCharacter) ? PlayerCharacter->UIComponent.Get() : nullptr;
+		if (!IsValid(UIComponent))
+		{
+			Report(TEXT("Glyph.Codex: player UI component not found"), false);
+			return;
+		}
+
+		UIComponent->ToggleCodex();
+		Report(TEXT("Glyph.Codex: toggled codex"), true);
+	}
+
+	//D2-4：增加残响（跳过库存流程），用于阈值/存档验收
+	void HandleResonance(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Resonance: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Resonance <GlyphID|GlyphName|ClassName> [Amount]"), false);
+			return;
+		}
+
+		UClass* GlyphClass = FindGlyphClassByName(Args[0]);
+		if (!IsValid(GlyphClass))
+		{
+			Report(FString::Printf(TEXT("Glyph.Resonance: glyph '%s' not found among loaded glyph classes"), *Args[0]), false);
+			return;
+		}
+
+		const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+		if (!IsValid(DefaultObject))
+		{
+			Report(TEXT("Glyph.Resonance: failed to read glyph default object"), false);
+			return;
+		}
+
+		const int32 Amount = Args.Num() >= 2 ? FMath::Max(1, FCString::Atoi(*Args[1])) : 1;
+		GameMode->AddResonance(DefaultObject->GetGlyphID(), Amount);
+
+		const int32 UnlockedCount = GameMode->GetInitialPoolOptions().FilterByPredicate(
+			[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num();
+		Report(FString::Printf(TEXT("Glyph.Resonance: %s +%d (total=%d, initial pool unlocked=%d)"),
+			*DefaultObject->GetGlyphID().ToString(), Amount, GameMode->GetTotalResonance(), UnlockedCount), true);
+	}
+
+	//D2-4：元进度摘要（存档内容/初始池解锁）
+	void HandleMeta(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Meta: C_GameMode not found"), false);
+			return;
+		}
+
+		const TArray<FGlyphInitialPoolOption> Options = GameMode->GetInitialPoolOptions();
+		const int32 UnlockedCount = Options.FilterByPredicate(
+			[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num();
+
+		UE_LOG(LogGlyph, Log, TEXT("Glyph.Meta: SaveVersion=%d TotalResonance=%d HintsSeen=%s SelectionCompleted=%s Unlocked=%d/%d"),
+			GameMode->GetMetaSaveVersion(), GameMode->GetTotalResonance(),
+			GameMode->AreHintsSeen() ? TEXT("true") : TEXT("false"),
+			GameMode->IsInitialPoolSelectionCompleted() ? TEXT("true") : TEXT("false"),
+			UnlockedCount, Options.Num());
+
+		for (const TPair<FName, int32>& Pair : GameMode->GetResonanceMap())
+		{
+			UE_LOG(LogGlyph, Log, TEXT("  Meta resonance %s = %d"), *Pair.Key.ToString(), Pair.Value);
+		}
+		for (const FName& GlyphID : GameMode->GetUnlockedInitialPoolIDs())
+		{
+			UE_LOG(LogGlyph, Log, TEXT("  Meta unlocked initial pool %s"), *GlyphID.ToString());
+		}
+		for (const FGlyphInitialPoolOption& Option : Options)
+		{
+			UE_LOG(LogGlyph, Log, TEXT("  Meta initial pool %s Threshold=%d Unlocked=%s"),
+				*Option.GlyphID.ToString(), Option.UnlockResonance,
+				Option.bUnlocked ? TEXT("true") : TEXT("false"));
+		}
+
+		Report(FString::Printf(TEXT("Glyph.Meta: version=%d totalResonance=%d unlocked=%d/%d"),
+			GameMode->GetMetaSaveVersion(), GameMode->GetTotalResonance(), UnlockedCount, Options.Num()), true);
+	}
+
+	//D2-5：放置刻印到指定槽位
+	void HandlePlace(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.Place: player inventory not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 2)
+		{
+			Report(TEXT("Usage: Glyph.Place <GlyphID|GlyphName|ClassName> <AttackBase|AttackVariant|SkillBase|SkillVariant|MoveBase|MoveVariant>"), false);
+			return;
+		}
+
+		UC_GlyphBase* Glyph = FindInventoryGlyph(Inventory, Args[0]);
+		if (!IsValid(Glyph))
+		{
+			Report(FString::Printf(TEXT("Glyph.Place: '%s' is not in inventory"), *Args[0]), false);
+			return;
+		}
+
+		EGlyphType SlotType = EGlyphType::None;
+		if (!ParseGlyphSlotType(Args[1], SlotType) || SlotType == EGlyphType::None)
+		{
+			Report(FString::Printf(TEXT("Glyph.Place: unknown slot '%s'"), *Args[1]), false);
+			return;
+		}
+
+		Inventory->SetGlyphType(Glyph, SlotType);
+
+		const bool bPlaced = Inventory->GetSlotContent(SlotType) == Glyph;
+		Report(FString::Printf(TEXT("Glyph.Place: %s -> %s (%s)"),
+			*Glyph->GetGlyphID().ToString(), *GetGlyphSlotName(SlotType),
+			bPlaced ? TEXT("ok") : TEXT("rejected")), bPlaced);
+	}
+
+	//D2-5：无输入环境下开关库存/预设面板，便于 UI 冒烟
+	void HandleMenu(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.Menu: world is invalid"), false);
+			return;
+		}
+
+		AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(World, 0));
+		UC_UIComponent* UIComponent = IsValid(PlayerCharacter) ? PlayerCharacter->UIComponent.Get() : nullptr;
+		if (!IsValid(UIComponent))
+		{
+			Report(TEXT("Glyph.Menu: player UI component not found"), false);
+			return;
+		}
+
+		if (UIComponent->GetWidgetState())
+		{
+			UIComponent->CloseWidget();
+			Report(TEXT("Glyph.Menu: inventory/preset panel closed"), true);
+		}
+		else
+		{
+			UIComponent->ShowWidget();
+			Report(TEXT("Glyph.Menu: inventory/preset panel opened"), true);
+		}
+	}
+
+	//D2-5：预设保存/应用/摘要
+	void HandlePreset(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.Preset: player inventory not found"), false);
+			return;
+		}
+
+		const FString Mode = Args.Num() > 0 ? Args[0] : FString(TEXT("Info"));
+
+		if (Mode.Equals(TEXT("Save"), ESearchCase::IgnoreCase))
+		{
+			Inventory->SavePreset();
+			const EGlyphType SlotTypes[] = {
+				EGlyphType::AttackBase, EGlyphType::AttackVariant,
+				EGlyphType::SkillBase, EGlyphType::SkillVariant,
+				EGlyphType::MoveBase, EGlyphType::MoveVariant
+			};
+			int32 Occupied = 0;
+			for (EGlyphType SlotType : SlotTypes)
+			{
+				if (IsValid(Inventory->GetPresetSlotContent(SlotType)))++Occupied;
+			}
+			Report(FString::Printf(TEXT("Glyph.Preset: saved (%d/6 slots)"), Occupied), true);
+			return;
+		}
+
+		if (Mode.Equals(TEXT("Apply"), ESearchCase::IgnoreCase))
+		{
+			FString Reason;
+			const bool bApplied = Inventory->ApplyPreset(Reason);
+			const FString Detail = bApplied
+				? FString::Printf(TEXT(" (cooldown=%.1fs)"), Inventory->GetPresetCooldownRemaining())
+				: Reason;
+			Report(FString::Printf(TEXT("Glyph.Preset: %s%s"),
+				bApplied ? TEXT("applied") : TEXT("failed - "), *Detail), bApplied);
+			return;
+		}
+
+		//Info
+		FString Reason;
+		const bool bCanApply = Inventory->CanApplyPreset(Reason);
+		UE_LOG(LogGlyph, Log, TEXT("Glyph.Preset: Saved=%s Cooldown=%.1fs CanApply=%s Reason=%s"),
+			Inventory->HasSavedPreset() ? TEXT("true") : TEXT("false"),
+			Inventory->GetPresetCooldownRemaining(),
+			bCanApply ? TEXT("true") : TEXT("false"), *Reason);
+
+		const EGlyphType SlotTypes[] = {
+			EGlyphType::AttackBase, EGlyphType::AttackVariant,
+			EGlyphType::SkillBase, EGlyphType::SkillVariant,
+			EGlyphType::MoveBase, EGlyphType::MoveVariant
+		};
+		for (EGlyphType SlotType : SlotTypes)
+		{
+			const UC_GlyphBase* Current = Inventory->GetSlotContent(SlotType);
+			const UC_GlyphBase* Saved = Inventory->GetPresetSlotContent(SlotType);
+			UE_LOG(LogGlyph, Log, TEXT("  Preset slot %s: current=%s saved=%s"),
+				*GetGlyphSlotName(SlotType),
+				IsValid(Current) ? *Current->GetGlyphID().ToString() : TEXT("None"),
+				IsValid(Saved) ? *Saved->GetGlyphID().ToString() : TEXT("None"));
+		}
+
+		const FString ReasonSuffix = (!bCanApply && !Reason.IsEmpty())
+			? FString::Printf(TEXT(" (%s)"), *Reason)
+			: FString();
+		Report(FString::Printf(TEXT("Glyph.Preset: saved=%s cooldown=%.1fs canApply=%s%s"),
+			Inventory->HasSavedPreset() ? TEXT("true") : TEXT("false"),
+			Inventory->GetPresetCooldownRemaining(),
+			bCanApply ? TEXT("true") : TEXT("false"),
+			*ReasonSuffix),
+			true);
+	}
+
 	void HandleUnlockAll(const TArray<FString>& Args, UWorld* World)
 	{
-		Report(TEXT("Glyph.UnlockAll: resonance/initial pool is not implemented yet (D2)"), false);
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.UnlockAll: C_GameMode not found"), false);
+			return;
+		}
+
+		const int32 NewlyUnlocked = GameMode->UnlockAllInitialPoolOptions();
+		const int32 UnlockedCount = GameMode->GetInitialPoolOptions().FilterByPredicate(
+			[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num();
+		Report(FString::Printf(TEXT("Glyph.UnlockAll: newly unlocked %d (total unlocked=%d)"),
+			NewlyUnlocked, UnlockedCount), true);
 	}
 
 	void HandleValidate(const TArray<FString>& Args, UWorld* World)
@@ -1043,8 +1416,43 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphSkipCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphUnlockAllCommand(
 	TEXT("Glyph.UnlockAll"),
-	TEXT("Placeholder: unlock all initial pool options (available in D2)."),
+	TEXT("Unlock every resonance-gated initial pool option."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleUnlockAll));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphInitialPoolCommand(
+	TEXT("Glyph.InitialPool"),
+	TEXT("Inspect or complete the starting glyph selection. Usage: Glyph.InitialPool <List|Auto|GlyphID>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleInitialPool));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphCodexCommand(
+	TEXT("Glyph.Codex"),
+	TEXT("Toggle the glyph codex (stop/resonance/initial pool overview)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleCodex));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphResonanceCommand(
+	TEXT("Glyph.Resonance"),
+	TEXT("Add resonance directly (bypasses inventory discard). Usage: Glyph.Resonance <GlyphID|GlyphName|ClassName> [Amount]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleResonance));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphMetaCommand(
+	TEXT("Glyph.Meta"),
+	TEXT("Print meta save summary (resonance, initial pool unlocks, save version)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleMeta));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphPlaceCommand(
+	TEXT("Glyph.Place"),
+	TEXT("Place an inventory glyph into a slot. Usage: Glyph.Place <GlyphID|GlyphName|ClassName> <AttackBase|AttackVariant|SkillBase|SkillVariant|MoveBase|MoveVariant>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePlace));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphPresetCommand(
+	TEXT("Glyph.Preset"),
+	TEXT("Save/apply/inspect the 6-slot preset. Usage: Glyph.Preset <Save|Apply|Info>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePreset));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphMenuCommand(
+	TEXT("Glyph.Menu"),
+	TEXT("Toggle the inventory/preset panel without input (UI smoke)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleMenu));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphValidateCommand(
 	TEXT("Glyph.Validate"),

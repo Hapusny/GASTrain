@@ -27,6 +27,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGlyphAcquireResolved);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGlyphAcquired, FName, GlyphID, int32, Level);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGlyphResonanceGained, FName, GlyphID, int32, Amount);
 
+//D2-5：预设保存/应用后广播；UI 刷新摘要与冷却
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGlyphPresetChanged);
+
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class GLYPH_API UC_GlyphInventoryComponent : public UActorComponent
 {
@@ -128,6 +131,34 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory")
 	bool IsGlyphExecuting(const UC_GlyphBase* Glyph) const;
 
+	//D2-5：1 套预设，保存当前 6 个放置位的对象引用；再次保存直接覆盖
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Preset")
+	bool SavePreset();
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Preset")
+	bool HasSavedPreset() const { return Preset.bSaved; }
+
+	//D2-5：冷却与应用资格（引用仍在库容、未融合/舍弃、角色合法）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Preset")
+	bool CanApplyPreset(FString& OutReason) const;
+
+	//D2-5：解绑 → 原子替换 6 槽 → 重绑 → 广播；失败恢复快照
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Preset")
+	bool ApplyPreset(FString& OutReason);
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Preset")
+	float GetPresetCooldownRemaining() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Preset")
+	UC_GlyphBase* GetPresetSlotContent(EGlyphType Type) const;
+
+	//D2-5：瞬切冷却；不暂停游戏
+	UPROPERTY(EditDefaultsOnly, Category = "C|GlyphInventory|Preset")
+	float PresetCooldownSeconds = 5.f;
+
+	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory|Preset")
+	FGlyphPresetChanged OnGlyphPresetChanged;
+
 	//D2-2：UI 事件；Acquired 只在掉落/解决后入库时触发
 	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory")
 	FGlyphAcquirePending OnGlyphAcquirePending;
@@ -168,6 +199,28 @@ private:
 	TObjectPtr<UC_GlyphBase> PendingDuplicateOf;
 
 	EGlyphAcquireResult PendingReason = EGlyphAcquireResult::Failed;
+
+	//D2-5：预设槽位条目；弱引用 + 占用标记，便于区分“保存时为空”和“引用已失效”
+	struct FGlyphPresetSlot
+	{
+		TWeakObjectPtr<UC_GlyphBase> Glyph;
+		bool bWasOccupied = false;
+	};
+
+	//D2-5：索引 = EGlyphType 数值（None=0, AttackBase=1 … MoveVariant=6）
+	struct FGlyphSlotPreset
+	{
+		FGlyphPresetSlot Slots[7];
+		bool bSaved = false;
+	};
+
+	FGlyphSlotPreset Preset;
+
+	double PresetCooldownEndTime = -1.0;
+
+	bool ValidatePreset(FString& OutReason) const;
+
+	double GetPresetNowSeconds() const;
 
 	//D2-2：局部快照（库容 + 6 槽引用），仅用于重复/满库解决方案，不做通用事务
 	struct FGlyphInventorySnapshot

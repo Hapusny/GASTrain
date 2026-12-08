@@ -20,7 +20,7 @@
 
 namespace
 {
-	FString GetEnumShortName(const UEnum* Enum, int32 Value)
+	FString GetEpiphanyEnumShortName(const UEnum* Enum, int32 Value)
 	{
 		if (!IsValid(Enum))return TEXT("Unknown");
 
@@ -29,13 +29,13 @@ namespace
 		return FullName.FindLastChar(TEXT(':'), SeparatorIndex) ? FullName.Mid(SeparatorIndex + 1) : FullName;
 	}
 
-	FString GetAffixText(const UC_GlyphBase* Glyph)
+	FString GetEpiphanyAffixText(const UC_GlyphBase* Glyph)
 	{
 		if (!IsValid(Glyph) || Glyph->Affixes.IsEmpty())return TEXT("无词条");
 
 		const FGlyphAffix& Affix = Glyph->Affixes[0];
 		return FString::Printf(TEXT("%s %+.1f%%"),
-			*GetEnumShortName(StaticEnum<EGlyphAffixType>(), static_cast<int32>(Affix.AffixType)),
+			*GetEpiphanyEnumShortName(StaticEnum<EGlyphAffixType>(), static_cast<int32>(Affix.AffixType)),
 			Affix.Value * 100.f);
 	}
 }
@@ -467,10 +467,10 @@ FString UC_GlyphEpiphanyWidget::DescribeGlyph(const UC_GlyphBase* Glyph) const
 
 	const FString SlotName = Glyph->GlyphType == EGlyphType::None
 		? FString(TEXT("未放置"))
-		: GetEnumShortName(StaticEnum<EGlyphType>(), static_cast<int32>(Glyph->GlyphType));
+		: GetEpiphanyEnumShortName(StaticEnum<EGlyphType>(), static_cast<int32>(Glyph->GlyphType));
 
 	return FString::Printf(TEXT("%s Lv%d · %s · %s"),
-		*Glyph->GetGlyphID().ToString(), Glyph->CurrentLevel, *GetAffixText(Glyph), *SlotName);
+		*Glyph->GetGlyphID().ToString(), Glyph->CurrentLevel, *GetEpiphanyAffixText(Glyph), *SlotName);
 }
 
 AC_GameMode* UC_GlyphEpiphanyWidget::GetGlyphGameMode() const
