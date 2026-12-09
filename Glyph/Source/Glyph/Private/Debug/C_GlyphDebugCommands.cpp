@@ -15,6 +15,8 @@
 #include "Ability/C_AttributeSet.h"
 #include "Character/C_BaseCharacter.h"
 #include "Enemy/C_EnemyBase.h"
+#include "Enemy/C_SmallMobCharacter.h"
+#include "Enemy/C_SmallMobProjectile.h"
 #include "Map/C_GameMode.h"
 #include "Map/C_GameFlow.h"
 #include "Map/C_GameState.h"
@@ -649,6 +651,74 @@ namespace GlyphDebugCommands
 
 		GameMode->SetForcedBossSize(Size);
 		Report(FString::Printf(TEXT("Glyph.BossSize: forced %s for subsequent bosses"), *Args[0]), true);
+	}
+
+	//D3：异象调试；用于编辑器配置第 5 层前的即时验证
+	void HandleAnomaly(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Anomaly: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Anomaly <Dusk|None>"), false);
+			return;
+		}
+
+		const FName AnomalyType(*Args[0]);
+		GameMode->ApplyAnomalyForDebug(AnomalyType);
+		Report(FString::Printf(TEXT("Glyph.Anomaly: applied '%s'"), *Args[0]), true);
+	}
+
+	//D3：小怪行为冒烟；直接生成 C++ 基类（无外观），BP 外观由编辑器计划配置
+	void HandleSpawnSmallMob(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.SpawnSmallMob: world is invalid"), false);
+			return;
+		}
+
+		ESmallMobAttackMode Mode = ESmallMobAttackMode::Melee;
+		if (Args.Num() >= 1 && Args[0].Equals(TEXT("Ranged"), ESearchCase::IgnoreCase))
+		{
+			Mode = ESmallMobAttackMode::Ranged;
+		}
+		else if (Args.Num() >= 1 && !Args[0].Equals(TEXT("Melee"), ESearchCase::IgnoreCase))
+		{
+			Report(TEXT("Usage: Glyph.SpawnSmallMob <Melee|Ranged>"), false);
+			return;
+		}
+
+		const APawn* Player = UGameplayStatics::GetPlayerPawn(World, 0);
+		const FVector Origin = IsValid(Player)
+			? Player->GetActorLocation() + FVector(800.f, 0.f, 100.f)
+			: FVector(800.f, 0.f, 100.f);
+
+		FActorSpawnParameters SpawnParameters;
+		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+
+		//Deferred：先写模式/伤害再 BeginPlay，日志与首次 Tick 即使用调试参数
+		AC_SmallMobCharacter* Mob = World->SpawnActorDeferred<AC_SmallMobCharacter>(
+			AC_SmallMobCharacter::StaticClass(), FTransform(FRotator::ZeroRotator, Origin),
+			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+		if (!IsValid(Mob))
+		{
+			Report(TEXT("Glyph.SpawnSmallMob: spawn failed"), false);
+			return;
+		}
+
+		Mob->AttackMode = Mode;
+		Mob->AttackDamage = 5.f;
+		Mob->ProjectileClass = AC_SmallMobProjectile::StaticClass();
+		Mob->FinishSpawning(FTransform(FRotator::ZeroRotator, Origin));
+
+		Report(FString::Printf(TEXT("Glyph.SpawnSmallMob: spawned %s at %s"),
+			Mode == ESmallMobAttackMode::Melee ? TEXT("Melee") : TEXT("Ranged"), *Origin.ToCompactString()), true);
 	}
 
 	void HandlePheromone(const TArray<FString>& Args, UWorld* World)
@@ -1403,6 +1473,16 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphBossSizeCommand(
 	TEXT("Glyph.BossSize"),
 	TEXT("Force the size of subsequently spawned bosses. Usage: Glyph.BossSize <Small|Medium|Large|Giant|None>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleBossSize));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphAnomalyCommand(
+	TEXT("Glyph.Anomaly"),
+	TEXT("Apply or clear an anomaly immediately. Usage: Glyph.Anomaly <Dusk|None>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleAnomaly));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphSpawnSmallMobCommand(
+	TEXT("Glyph.SpawnSmallMob"),
+	TEXT("Spawn a C++ small mob for behavior smoke. Usage: Glyph.SpawnSmallMob <Melee|Ranged>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSpawnSmallMob));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphPhaseCommand(
 	TEXT("Glyph.Phase"),

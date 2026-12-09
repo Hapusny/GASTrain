@@ -82,9 +82,28 @@ struct FLayerConfig
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
 	bool bEnableVariantSlot = false;
 
-	//异象标识（D3 使用；None 表示无异象）
+	//异象标识（D3 使用；None 表示无异象；代码当前实现 "Dusk"）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow")
 	FName AnomalyType;
+
+	//D3：层环境；未勾选覆盖时保持地图默认
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow|Environment")
+	bool bOverrideDirectionalLight = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow|Environment")
+	FLinearColor DirectionalLightColor = FLinearColor::White;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow|Environment")
+	float DirectionalLightIntensity = 3.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow|Environment")
+	bool bOverrideFog = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow|Environment")
+	FLinearColor FogColor = FLinearColor(0.5f, 0.55f, 0.6f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Flow|Environment")
+	float FogDensity = 0.02f;
 };
 
 //D1-2：GameState 向 UI 广播阶段/层变化

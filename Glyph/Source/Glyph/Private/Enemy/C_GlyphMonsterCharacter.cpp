@@ -2,9 +2,18 @@
 
 
 #include "Enemy/C_GlyphMonsterCharacter.h"
+
+#include "Ability/C_AttributeSet.h"
+#include "Ability/C_Tags.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/World.h"
+#include "GameplayEffect.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "GlyphLog.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -19,6 +28,19 @@ AC_GlyphMonsterCharacter::AC_GlyphMonsterCharacter()
 {
 	//D1-1：库存组件只由玩家与刻印怪创建，小怪不持有
 	GlyphInventoryComponent = CreateDefaultSubobject<UC_GlyphInventoryComponent>("GlyphInventoryComponent");
+
+	//D3：Boss 颜色光；普通刻印怪默认关闭，由 GameMode 在 Boss 生成时点亮
+	BossAuraLight = CreateDefaultSubobject<UPointLightComponent>("BossAuraLight");
+	BossAuraLight->SetupAttachment(RootComponent);
+	BossAuraLight->SetMobility(EComponentMobility::Movable);
+	BossAuraLight->SetIntensity(0.f);
+	BossAuraLight->SetAttenuationRadius(900.f);
+	BossAuraLight->SetCastShadows(false);
+	BossAuraLight->SetVisibility(false);
+
+	//D3：Heal 门槛的短重试冷却复用技能 CD GE
+	static ConstructorHelpers::FClassFinder<UGameplayEffect> SkillCDFinder(TEXT("/Game/Game/AbilitySystem/Effect/Cooldown/GE_SkillCD"));
+	if (SkillCDFinder.Succeeded())SkillGateCooldownEffect = SkillCDFinder.Class;
 }
 
 void AC_GlyphMonsterCharacter::GiveGlyph(int32 Level, TMap<TSubclassOf<UC_GlyphBase>, float> GlyphPool)
@@ -73,6 +95,7 @@ void AC_GlyphMonsterCharacter::GiveGlyphAtSlots(const TArray<FGlyphSlotAssignmen
         if (!IsValid(Glyph))continue;
 
         Glyph->CurrentLevel = FMath::Clamp(Assignment.Level, 1, FMath::Max(1, Glyph->MaxLevel));
+        Glyph->Affixes = Assignment.Affixes;
         GlyphInventoryComponent->SetGlyphType(Glyph, Assignment.SlotType);
     }
 
@@ -83,10 +106,93 @@ void AC_GlyphMonsterCharacter::ApplyBossConfiguration(EBossSize InSize, const TA
 {
     //D1-4：先写体型，BP_BeginInit 内可直接读取用于外观/初始化
     BossSize = InSize;
-    UE_LOG(LogGlyph, Log, TEXT("%s boss configured: Size=%d Slots=%d"),
-        *GetNameSafe(this), static_cast<int32>(InSize), Assignments.Num());
+
+    //D3：Actor 缩放任体型；颜色由 GameMode 在抗性计算后写入
+    float VisualScale = 1.f;
+    switch (InSize)
+    {
+    case EBossSize::Medium: VisualScale = 1.25f; break;
+    case EBossSize::Large:  VisualScale = 1.6f; break;
+    case EBossSize::Giant:  VisualScale = 2.f; break;
+    case EBossSize::Small:
+    default: break;
+    }
+    SetActorScale3D(FVector(VisualScale));
+
+    UE_LOG(LogGlyph, Log, TEXT("%s boss configured: Size=%d Scale=%.2f Slots=%d"),
+        *GetNameSafe(this), static_cast<int32>(InSize), VisualScale, Assignments.Num());
 
     GiveGlyphAtSlots(Assignments);
+}
+
+bool AC_GlyphMonsterCharacter::CanActivateGlyphSlot(EGlyphType SlotType, const UC_GlyphBase* BaseGlyph)
+{
+    if (!IsValid(BaseGlyph) || SlotType != EGlyphType::SkillBase)
+    {
+        return Super::CanActivateGlyphSlot(SlotType, BaseGlyph);
+    }
+
+    //D3：Heal 技能只在生命低于阈值时施放
+    static const FGameplayTag HealTag = FGameplayTag::RequestGameplayTag(FName(TEXT("Tags.AI.Heal")), false);
+    if (!HealTag.IsValid() || !BaseGlyph->SkillConfiguration.BaseTags.HasTag(HealTag))
+    {
+        return true;
+    }
+
+    const UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet());
+    if (!IsValid(Attributes) || Attributes->GetMaxHealth() <= 0.f)
+    {
+        return true;
+    }
+
+    const float HealthFraction = Attributes->GetHealth() / Attributes->GetMaxHealth();
+    if (HealthFraction < HealHealthThreshold)
+    {
+        return true;
+    }
+
+    //拒绝施放时给一个短重试冷却，避免行为树每帧重新激活
+    if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+    {
+        if (IsValid(SkillGateCooldownEffect))
+        {
+            FGameplayEffectContextHandle ContextHandle = ASC->MakeEffectContext();
+            FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(SkillGateCooldownEffect, 1.f, ContextHandle);
+            if (SpecHandle.IsValid())
+            {
+                UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(
+                    SpecHandle, CTags::Datas::Duration, FMath::Max(0.1f, HealGateRetryCooldown));
+                ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+            }
+        }
+    }
+
+    const UWorld* World = GetWorld();
+    const double Now = IsValid(World) ? World->GetTimeSeconds() : 0.0;
+    if (Now - LastHealGateLogTime >= 2.0)
+    {
+        LastHealGateLogTime = Now;
+        UE_LOG(LogGlyph, Verbose, TEXT("%s heal gate: Health=%.2f >= %.2f, skill cast skipped (retry %.1fs)"),
+            *GetNameSafe(this), HealthFraction, HealHealthThreshold, HealGateRetryCooldown);
+    }
+    return false;
+}
+
+void AC_GlyphMonsterCharacter::SetBossVisualTint(const FLinearColor& Color)
+{
+    if (!IsValid(BossAuraLight))
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("%s SetBossVisualTint ignored: BossAuraLight is invalid"), *GetNameSafe(this));
+        return;
+    }
+
+    BossAuraLight->SetLightColor(Color);
+    BossAuraLight->SetIntensity(2500.f);
+    BossAuraLight->SetAttenuationRadius(900.f);
+    BossAuraLight->SetVisibility(true);
+
+    UE_LOG(LogGlyph, Log, TEXT("%s boss tint: R=%.2f G=%.2f B=%.2f"),
+        *GetNameSafe(this), Color.R, Color.G, Color.B);
 }
 
 TArray<TSubclassOf<UC_GlyphBase>> AC_GlyphMonsterCharacter::GetMultipleRandomWeightedGlyphs(TMap<TSubclassOf<UC_GlyphBase>, float> Pool, int32 Count, bool bAllowFallback)

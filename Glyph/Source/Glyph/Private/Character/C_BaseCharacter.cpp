@@ -27,6 +27,11 @@ void AC_BaseCharacter::HandleDeath(UClass* MarkedGlyphClass)
 {
 }
 
+bool AC_BaseCharacter::CanActivateGlyphSlot(EGlyphType SlotType, const UC_GlyphBase* BaseGlyph)
+{
+	return true;
+}
+
 void AC_BaseCharacter::GiveStartupAbilities()
 {
 	if (!IsValid(GetAbilitySystemComponent()))return;

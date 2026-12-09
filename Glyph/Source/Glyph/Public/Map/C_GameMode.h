@@ -13,6 +13,7 @@
 class AC_EnemyBase;
 class AC_EnemyCharacter;
 class AC_GlyphMonsterCharacter;
+class APostProcessVolume;
 class ATargetPoint;
 class UDataTable;
 class UC_GlyphBase;
@@ -224,6 +225,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Boss")
 	void SetForcedBossSize(EBossSize Size);
 
+	//D3：调试/验收用，立即应用或清理异象；Glyph.Anomaly 调用
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	void ApplyAnomalyForDebug(FName AnomalyType);
+
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Boss")
 	void ClearForcedBossSize();
 
@@ -407,6 +412,14 @@ private:
 
 	//D1-8：读取并排序地图上的生成点
 	void CacheSpawnPoints();
+
+	//D3：层环境（灯光/雾）与第 5 层异象
+	void ApplyLayerEnvironment();
+
+	void ApplyAnomaly(const FName& AnomalyType);
+
+	UPROPERTY()
+	TObjectPtr<APostProcessVolume> AnomalyVolume;
 
 	FVector GetMobSpawnLocation(int32 Index, int32 MobCount) const;
 

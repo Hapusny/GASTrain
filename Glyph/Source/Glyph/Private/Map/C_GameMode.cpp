@@ -3,10 +3,15 @@
 
 #include "Map/C_GameMode.h"
 #include "Algo/Sort.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/LightComponent.h"
 #include "Enemy/C_EnemyBase.h"
 #include "Enemy/C_EnemyCharacter.h"
 #include "Enemy/C_GlyphMonsterCharacter.h"
 #include "Engine/DataTable.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/TargetPoint.h"
 #include "Glyph/C_GlyphAffixData.h"
 #include "Glyph/C_GlyphBase.h"
@@ -39,6 +44,19 @@ namespace
 	{
 		const UEnum* SizeEnum = StaticEnum<EBossSize>();
 		return IsValid(SizeEnum) ? SizeEnum->GetNameStringByValue(static_cast<int64>(Size)) : TEXT("Unknown");
+	}
+
+	//D3：Boss 颜色光按主导信息素元素映射
+	FLinearColor GetElementColor(EGlyphAttribute Attribute)
+	{
+		switch (Attribute)
+		{
+		case EGlyphAttribute::Fire:  return FLinearColor(1.f, 0.25f, 0.1f);
+		case EGlyphAttribute::Water: return FLinearColor(0.1f, 0.45f, 1.f);
+		case EGlyphAttribute::Wind:  return FLinearColor(0.2f, 0.9f, 0.35f);
+		case EGlyphAttribute::Soil:  return FLinearColor(0.75f, 0.55f, 0.2f);
+		default:                     return FLinearColor::White;
+		}
 	}
 
 	//D1-4：加权无放回抽取；选中的类从池中移除，调用方需传入副本
@@ -829,6 +847,7 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
     case EGamePhase::LayerStart:
         ResetWaveTracking();
         bWaveFinishedBroadcast = false;
+        ApplyLayerEnvironment();
         UE_LOG(LogGlyph, Log, TEXT("LayerStart: Layer=%d/%d"), CurrentLayer, GetLayerCount());
         SchedulePhase(EGamePhase::MobWave, LayerStartDelay);
         break;
@@ -1158,6 +1177,7 @@ void AC_GameMode::SpawnBoss()
     const int32 BossGlyphLevelValue = FMath::Clamp(1 + CurrentLayer / 2, 1, 3);
     TArray<FGlyphSlotAssignment> Assignments;
     Assignments.Reserve(SlotTypes.Num());
+    int32 BossAffixCount = 0;
 
     for (EGlyphType SlotType : SlotTypes)
     {
@@ -1173,6 +1193,14 @@ void AC_GameMode::SpawnBoss()
         Assignment.GlyphClass = GlyphClass;
         Assignment.SlotType = SlotType;
         Assignment.Level = BossGlyphLevelValue;
+
+        //D3：Boss 刻印按当前层 Tier 滚 1 条词条（与玩家掉落同池）
+        FGlyphAffix BossAffix;
+        if (RollGlyphAffix(AffixTable, CurrentLayer, RandomStream, BossAffix))
+        {
+            Assignment.Affixes.Add(BossAffix);
+            ++BossAffixCount;
+        }
     }
 
     //D1-8：优先使用地图 Boss 生成点；未配置时回退原点 + 偏移
@@ -1203,12 +1231,36 @@ void AC_GameMode::SpawnBoss()
     Boss->ApplyHealthScale(LayerHealthScale * SizeHealthMultiplier);
     ApplyBossResistances(Boss);
 
+    //D3：Boss 颜色光按主导信息素元素映射；总量为 0 时保持白色
+    EGlyphAttribute DominantElement = EGlyphAttribute::None;
+    float MaxPheromone = 0.f;
+    const EGlyphAttribute Elements[] = {
+        EGlyphAttribute::Fire, EGlyphAttribute::Water, EGlyphAttribute::Wind, EGlyphAttribute::Soil
+    };
+    for (EGlyphAttribute Element : Elements)
+    {
+        const float Amount = AbsorbedPheromone.GetAmount(Element);
+        if (Amount > MaxPheromone)
+        {
+            MaxPheromone = Amount;
+            DominantElement = Element;
+        }
+    }
+    if (DominantElement != EGlyphAttribute::None)
+    {
+        if (AC_GlyphMonsterCharacter* BossMonster = Cast<AC_GlyphMonsterCharacter>(Boss))
+        {
+            BossMonster->SetBossVisualTint(GetElementColor(DominantElement));
+        }
+    }
+
     BossEnemy = Boss;
     LastBossSize = BossSize;
 
-    UE_LOG(LogGlyph, Log, TEXT("BossWave spawned: %s (Layer=%d Size=%s Slots=%d GlyphLevel=%d LayerHealth=%.2f SizeHealth=%.2f)"),
+    UE_LOG(LogGlyph, Log, TEXT("BossWave spawned: %s (Layer=%d Size=%s Slots=%d GlyphLevel=%d Affixes=%d Dominant=%s LayerHealth=%.2f SizeHealth=%.2f)"),
         *GetNameSafe(Boss), CurrentLayer, *GetBossSizeName(BossSize), Assignments.Num(),
-        BossGlyphLevelValue, LayerHealthScale, SizeHealthMultiplier);
+        BossGlyphLevelValue, BossAffixCount, *GetAttributeName(DominantElement),
+        LayerHealthScale, SizeHealthMultiplier);
 }
 
 AC_EnemyBase* AC_GameMode::SpawnFlowEnemy(TSubclassOf<AC_EnemyBase> EnemyClass, FVector Location)
@@ -1443,6 +1495,97 @@ const FLayerConfig* AC_GameMode::GetLayerConfig() const
 {
     const int32 Index = CurrentLayer - 1;
     return LayerConfigs.IsValidIndex(Index) ? &LayerConfigs[Index] : nullptr;
+}
+
+void AC_GameMode::ApplyLayerEnvironment()
+{
+    const FLayerConfig* Config = GetLayerConfig();
+    if (!Config)return;
+
+    UWorld* World = GetWorld();
+    if (!IsValid(World))return;
+
+    if (Config->bOverrideDirectionalLight)
+    {
+        for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+        {
+            if (ULightComponent* LightComponent = It->GetLightComponent())
+            {
+                LightComponent->SetIntensity(FMath::Max(0.f, Config->DirectionalLightIntensity));
+                LightComponent->SetLightColor(Config->DirectionalLightColor);
+            }
+        }
+
+        UE_LOG(LogGlyph, Log, TEXT("Layer environment: Layer=%d LightColor=%s Intensity=%.2f"),
+            CurrentLayer, *Config->DirectionalLightColor.ToString(), Config->DirectionalLightIntensity);
+    }
+
+    if (Config->bOverrideFog)
+    {
+        for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
+        {
+            if (UExponentialHeightFogComponent* FogComponent = It->FindComponentByClass<UExponentialHeightFogComponent>())
+            {
+                FogComponent->SetFogDensity(FMath::Max(0.f, Config->FogDensity));
+                FogComponent->SetFogInscatteringColor(Config->FogColor);
+            }
+        }
+
+        UE_LOG(LogGlyph, Log, TEXT("Layer environment: Layer=%d FogColor=%s Density=%.4f"),
+            CurrentLayer, *Config->FogColor.ToString(), Config->FogDensity);
+    }
+
+    ApplyAnomaly(Config->AnomalyType);
+}
+
+void AC_GameMode::ApplyAnomalyForDebug(FName AnomalyType)
+{
+    UE_LOG(LogGlyph, Log, TEXT("Anomaly debug request: %s"), *AnomalyType.ToString());
+    ApplyAnomaly(AnomalyType);
+}
+
+void AC_GameMode::ApplyAnomaly(const FName& AnomalyType)
+{
+    //每层最多一个异象；进入无异常层时清理上一个
+    if (IsValid(AnomalyVolume))
+    {
+        AnomalyVolume->Destroy();
+        AnomalyVolume = nullptr;
+    }
+
+    if (AnomalyType.IsNone() || AnomalyType == FName(TEXT("None")))return;
+
+    UWorld* World = GetWorld();
+    if (!IsValid(World))return;
+
+    if (!AnomalyType.ToString().Equals(TEXT("Dusk"), ESearchCase::IgnoreCase))
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("Anomaly '%s' is not implemented; supported: Dusk"), *AnomalyType.ToString());
+        return;
+    }
+
+    FActorSpawnParameters SpawnParameters;
+    SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+    APostProcessVolume* Volume = World->SpawnActor<APostProcessVolume>(
+        APostProcessVolume::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, SpawnParameters);
+    if (!IsValid(Volume))
+    {
+        UE_LOG(LogGlyph, Error, TEXT("Anomaly '%s': failed to spawn post-process volume"), *AnomalyType.ToString());
+        return;
+    }
+
+    Volume->bUnbound = true;
+    Volume->BlendWeight = 1.f;
+    Volume->Settings.bOverride_ColorSaturation = true;
+    Volume->Settings.ColorSaturation = FVector4(0.55f, 0.55f, 0.55f, 1.f);
+    Volume->Settings.bOverride_ColorGain = true;
+    Volume->Settings.ColorGain = FVector4(1.1f, 0.85f, 1.2f, 1.f);
+    Volume->Settings.bOverride_VignetteIntensity = true;
+    Volume->Settings.VignetteIntensity = 0.6f;
+
+    AnomalyVolume = Volume;
+    UE_LOG(LogGlyph, Log, TEXT("Anomaly applied: Type=%s (unbound post-process)"), *AnomalyType.ToString());
 }
 
 int32 AC_GameMode::GetLayerCount() const

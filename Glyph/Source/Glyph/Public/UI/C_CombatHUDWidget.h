@@ -145,6 +145,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> BossHealthText;
 
+	//D3：Boss 体型/刻印/词条/抗性摘要
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> BossInfoText;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> SkipText;
 

@@ -275,6 +275,17 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 		bUsingDefaultGlyph = true;
 	}
 
+	//D3：所有者门槛（如刻印怪 Heal 技能的生命检查），在装配与冷却前拒绝
+	if (AC_BaseCharacter* OwnerCharacter = Cast<AC_BaseCharacter>(GetOwner()))
+	{
+		if (!OwnerCharacter->CanActivateGlyphSlot(SlotType, BaseGlyph))
+		{
+			UE_LOG(LogGlyph, Verbose, TEXT("ActivateSlotGlyph blocked by owner gate: Slot=%s Base=%s"),
+				*GlyphTypeToString(SlotType), *BaseGlyph->GetGlyphID().ToString());
+			return false;
+		}
+	}
+
 	//D2-3：融合路由——本位用主源执行、副源变位；变位只用副源
 	UC_GlyphBase* ExecuteBase = BaseGlyph;
 	UC_GlyphBase* VariantForContext = VariantGlyph;

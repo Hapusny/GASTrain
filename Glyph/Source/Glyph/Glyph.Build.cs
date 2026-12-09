@@ -9,9 +9,9 @@ public class Glyph : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore" ,"GameplayAbilities","GameplayTags","UMG"});
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore" ,"GameplayAbilities","GameplayTags","UMG","AIModule","GameplayTasks"});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "EnhancedInput","AIModule", "GameplayTasks", "Slate", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "EnhancedInput", "Slate", "SlateCore" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

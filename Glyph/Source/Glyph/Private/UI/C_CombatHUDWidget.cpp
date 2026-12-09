@@ -18,8 +18,10 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Enemy/C_EnemyBase.h"
+#include "Enemy/C_GlyphMonsterCharacter.h"
 #include "Engine/World.h"
 #include "GameplayEffect.h"
+#include "Glyph/C_GlyphInventoryComponent.h"
 #include "GlyphLog.h"
 #include "Kismet/GameplayStatics.h"
 #include "Map/C_GameMode.h"
@@ -43,6 +45,112 @@ namespace
 	const FLinearColor SoilColor(0.75f, 0.55f, 0.2f);
 	const FLinearColor BossFillColor(0.85f, 0.15f, 0.1f);
 	const FLinearColor SkipColor(1.f, 0.9f, 0.3f);
+
+	//D3：Boss 信息摘要使用的短名
+	FString GetGlyphTypeShortName(EGlyphType Type)
+	{
+		switch (Type)
+		{
+		case EGlyphType::AttackBase:    return TEXT("ATK");
+		case EGlyphType::AttackVariant: return TEXT("ATK-V");
+		case EGlyphType::SkillBase:     return TEXT("SKL");
+		case EGlyphType::SkillVariant:  return TEXT("SKL-V");
+		case EGlyphType::MoveBase:      return TEXT("MOV");
+		case EGlyphType::MoveVariant:   return TEXT("MOV-V");
+		default:                        return TEXT("None");
+		}
+	}
+
+	FString GetAffixTypeShortName(EGlyphAffixType Type)
+	{
+		switch (Type)
+		{
+		case EGlyphAffixType::Damage:            return TEXT("Dmg");
+		case EGlyphAffixType::CooldownReduction: return TEXT("CD");
+		case EGlyphAffixType::CollisionSize:     return TEXT("Size");
+		case EGlyphAffixType::SpawnActorDamage:  return TEXT("SpawnDmg");
+		case EGlyphAffixType::EffectTime:        return TEXT("EffectTime");
+		case EGlyphAffixType::MoveFactor:        return TEXT("Move");
+		default:                                 return TEXT("Affix");
+		}
+	}
+
+	FString GetBossSizeLabel(EBossSize Size)
+	{
+		const UEnum* SizeEnum = StaticEnum<EBossSize>();
+		return IsValid(SizeEnum) ? SizeEnum->GetNameStringByValue(static_cast<int64>(Size)) : TEXT("Unknown");
+	}
+
+	const FGlyphConfigurationContext* GetGlyphSlotConfig(const UC_GlyphBase* Glyph)
+	{
+		if (!IsValid(Glyph))return nullptr;
+		switch (Glyph->GlyphType)
+		{
+		case EGlyphType::AttackBase:
+		case EGlyphType::AttackVariant: return &Glyph->AttackConfiguration;
+		case EGlyphType::SkillBase:
+		case EGlyphType::SkillVariant:  return &Glyph->SkillConfiguration;
+		case EGlyphType::MoveBase:
+		case EGlyphType::MoveVariant:   return &Glyph->MoveConfiguration;
+		default:                        return nullptr;
+		}
+	}
+
+	FString BuildBossInfo(const AC_EnemyBase* Boss)
+	{
+		if (!IsValid(Boss))return FString();
+
+		const AC_GlyphMonsterCharacter* Monster = Cast<AC_GlyphMonsterCharacter>(Boss);
+		const FString SizeLabel = IsValid(Monster) ? GetBossSizeLabel(Monster->BossSize) : TEXT("Unknown");
+
+		const UC_GlyphInventoryComponent* Inventory = Boss->GlyphInventoryComponent;
+		const int32 GlyphCount = IsValid(Inventory) ? Inventory->GetGlyphCount() : 0;
+
+		FString Text = FString::Printf(TEXT("Size %s · Glyphs %d"), *SizeLabel, GlyphCount);
+
+		if (IsValid(Inventory))
+		{
+			for (int32 Index = 0; Index < GlyphCount; ++Index)
+			{
+				const UC_GlyphBase* Glyph = Inventory->GetGlyph(Index);
+				if (!IsValid(Glyph))continue;
+
+				FString Tags;
+				if (const FGlyphConfigurationContext* Config = GetGlyphSlotConfig(Glyph))
+				{
+					for (const FGameplayTag& Tag : Config->BaseTags)
+					{
+						FString TagName = Tag.ToString();
+						TagName.RemoveFromStart(TEXT("Tags.AI."));
+						Tags += Tags.IsEmpty() ? TagName : TEXT(",") + TagName;
+					}
+				}
+
+				FString Affix;
+				if (Glyph->Affixes.Num() > 0)
+				{
+					const FGlyphAffix& FirstAffix = Glyph->Affixes[0];
+					Affix = FString::Printf(TEXT(" · %s %+.0f%% T%d"),
+						*GetAffixTypeShortName(FirstAffix.AffixType), FirstAffix.Value * 100.f, FirstAffix.Tier);
+				}
+
+				Text += FString::Printf(TEXT("\n%s %s Lv%d [%s]%s"),
+					*GetGlyphTypeShortName(Glyph->GlyphType), *Glyph->GetGlyphID().ToString(),
+					Glyph->CurrentLevel, Tags.IsEmpty() ? TEXT("-") : *Tags, *Affix);
+			}
+		}
+
+		if (const UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(Boss->GetAttributeSet()))
+		{
+			Text += FString::Printf(TEXT("\nRes F%d W%d Wi%d S%d"),
+				FMath::RoundToInt(Attributes->GetFireResistance() * 100.f),
+				FMath::RoundToInt(Attributes->GetWaterResistance() * 100.f),
+				FMath::RoundToInt(Attributes->GetWindResistance() * 100.f),
+				FMath::RoundToInt(Attributes->GetSoilResistance() * 100.f));
+		}
+
+		return Text;
+	}
 }
 
 TSharedRef<SWidget> UC_CombatHUDWidget::RebuildWidget()
@@ -104,6 +212,13 @@ void UC_CombatHUDWidget::BuildWidgetTree()
 	BossSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 	BossSlot->SetHorizontalAlignment(HAlign_Left);
 	BossHealthBar = AddBarRow(BossBox, TEXT("Boss"), FLinearColor::White, BossFillColor, 220.f, BossHealthText);
+
+	//D3：Boss 信息摘要（体型/刻印/词条/抗性）
+	BossInfoText = CreateLabel(TEXT(""), 10, FLinearColor(0.9f, 0.9f, 0.9f));
+	BossInfoText->SetAutoWrapText(true);
+	UVerticalBoxSlot* BossInfoSlot = BossBox->AddChildToVerticalBox(BossInfoText);
+	BossInfoSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+	BossInfoSlot->SetHorizontalAlignment(HAlign_Left);
 
 	SkipText = CreateLabel(TEXT("Press Attack / Skill / Move to skip"), 12, SkipColor, true);
 	SkipText->SetVisibility(ESlateVisibility::Collapsed);
@@ -370,6 +485,12 @@ void UC_CombatHUDWidget::RefreshEnemies()
 		if (IsValid(BossHealthText))
 		{
 			BossHealthText->SetText(FText::FromString(FString::Printf(TEXT("%.0f/%.0f"), BossHealth, BossMaxHealth)));
+		}
+
+		//D3：体型/携带刻印与标签/词条/抗性
+		if (IsValid(BossInfoText))
+		{
+			BossInfoText->SetText(FText::FromString(BuildBossInfo(Boss)));
 		}
 	}
 }

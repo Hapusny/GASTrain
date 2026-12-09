@@ -8,6 +8,9 @@
 #include "Map/C_GameFlow.h"
 #include "C_GlyphMonsterCharacter.generated.h"
 
+class UGameplayEffect;
+class UPointLightComponent;
+
 /**
  * D1-4：按槽位填充刻印的分配项；用于 Boss 按体型生成的槽位方案。
  */
@@ -24,6 +27,10 @@ struct FGlyphSlotAssignment
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Enemy|Glyph")
 	int32 Level = 1;
+
+	//D3：Boss 刻印词条；玩家掉落/图鉴/HUD 共用同一词条结构
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "C|Enemy|Glyph")
+	TArray<FGlyphAffix> Affixes;
 };
 
 /**
@@ -37,6 +44,13 @@ class GLYPH_API AC_GlyphMonsterCharacter : public AC_EnemyBase
 public:
 	AC_GlyphMonsterCharacter();
 
+	//D3：AI 槽位门槛；Heal 技能在生命 >= 阈值时不施放，改为短重试冷却
+	virtual bool CanActivateGlyphSlot(EGlyphType SlotType, const UC_GlyphBase* BaseGlyph) override;
+
+	//D3：Boss 颜色表现；由 GameMode 按主导信息素写入
+	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Boss")
+	void SetBossVisualTint(const FLinearColor& Color);
+
 	//普攻本位、技能本位、位移本位、普攻变位、技能变位、位移变位分别对应6个等级解锁的槽位
 	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Glyph")
 	void GiveGlyph(int32 Level, TMap<TSubclassOf<UC_GlyphBase>, float>GlyphPool);
@@ -49,9 +63,24 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Boss")
 	void ApplyBossConfiguration(EBossSize InSize, const TArray<FGlyphSlotAssignment>& Assignments);
 
-	//D1-4：体型，供 BP/HUD 读取；外观缩放在 D3 接入
+	//D1-4：体型，供 BP/HUD 读取；D3 起同时驱动 Actor 缩放
 	UPROPERTY(BlueprintReadOnly, Category = "C|Enemy|Boss")
 	EBossSize BossSize = EBossSize::Small;
+
+	//D3：AI Heal 生命阈值（生命 < 阈值才允许施放）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|AI")
+	float HealHealthThreshold = 0.5f;
+
+	//D3：Heal 被门槛拒绝时的短重试冷却，避免行为树每帧重试
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|AI")
+	float HealGateRetryCooldown = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|AI")
+	TSubclassOf<UGameplayEffect> SkillGateCooldownEffect;
+
+	//D3：Boss 颜色光；普通刻印怪保持关闭
+	UPROPERTY(VisibleAnywhere, Category = "C|Enemy|Boss")
+	TObjectPtr<UPointLightComponent> BossAuraLight;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|Enemy|Init")
 	void BP_BeginInit(int32 Level);
@@ -65,4 +94,7 @@ private:
 	 return           抽取到的刻印类数组
 	 */
 	static TArray<TSubclassOf<UC_GlyphBase>> GetMultipleRandomWeightedGlyphs(TMap<TSubclassOf<UC_GlyphBase>, float> Pool, int32 Count, bool bAllowFallback = true);
+
+	//D3：Heal 门槛日志节流
+	double LastHealGateLogTime = -2.0;
 };
