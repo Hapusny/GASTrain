@@ -50,5 +50,6 @@ namespace CTags {
 
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Damage, "CTags.Datas.Damage", "Tag for Data Damage");
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Duration, "CTags.Datas.Duration", "Tag for Data Duration");
+		UE_DEFINE_GAMEPLAY_TAG_COMMENT(IgnoreResistance, "CTags.Datas.IgnoreResistance", "Tag for Data IgnoreResistance (skip resistance calculation)");
 	}
 }

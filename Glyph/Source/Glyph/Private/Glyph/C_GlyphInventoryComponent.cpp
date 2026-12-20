@@ -315,7 +315,12 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	if (IsValid(VariantForContext)) {
 		VariantForContext->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
 	}
-	RunningContext = BuildRunningContext(BaseGlyph, VariantForContext, SlotType, BaseGlyph->CurrentLevel, BaseGlyph->Affixes);
+	//12 枚：融合主源（ExecuteBase）作为装配基础刻印，保证融合后仍走三级配置表与时间轴
+	FGlyphConfigurationContext RunningContext = BuildRunningContext(ExecuteBase, VariantForContext, SlotType, ExecuteBase->CurrentLevel, ExecuteBase->Affixes);
+	if (IsValid(VariantForContext)) {
+		//变位实例也写入运行配置，供事件类变位（OnHit 等）的工具读取
+		VariantForContext->RunningConfiguration = RunningContext;
+	}
 
 	const FString VariantID = IsValid(VariantForContext) ? VariantForContext->GetGlyphID().ToString() : TEXT("None");
 	UE_LOG(LogGlyph, Verbose, TEXT("ActivateSlotGlyph: Slot=%s Base=%s Variant=%s Execute=%s Default=%s"),
@@ -334,19 +339,35 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	ExecuteBase->RunningConfiguration = RunningContext;
 	ExecuteBase->PreActivate();
 
+	//12 枚：记录该槽当前执行刻印与 Ability（蓄力也补槽位，松开按槽路由）
+	const int32 SlotIndex = static_cast<int32>(SlotType);
+	if (SlotIndex >= 0 && SlotIndex < SlotStateCount)
+	{
+		FGlyphSlotRuntimeState& SlotState = SlotStates[SlotIndex];
+		SlotState.ExecutingGlyph = ExecuteBase;
+		SlotState.ExecutingAbility = Ability;
+	}
 
 	//蓄力输出模式处理
 	if (RunningContext.ChargeContexts.IsEmpty())ExecuteBase->ActivateGlyph();
 	else {
 		if (!IsValid(GetWorld()))return false;
-		RunningGlyph = MakeWeakObjectPtr<UC_GlyphBase>(ExecuteBase);
-		ChargeStartTime = GetWorld()->GetTimeSeconds();
-		IndexChangeTime = GetWorld()->GetTimeSeconds();
-		ChargeIndex = 0;
-		for (int i = 0; i < RunningContext.ChargeContexts.Num(); i++)RunningContext.ChargeContexts[i].ChargeTime /= RunningContext.MontageRate;
-		if (RunningGlyph.IsValid() && RunningContext.ChargeContexts.Num() > ChargeIndex && IsValid(RunningContext.ChargeContexts[ChargeIndex].ChargeMontage)) {
-			RunningMontage = MakeWeakObjectPtr<UAnimMontage>(RunningContext.ChargeContexts[ChargeIndex].ChargeMontage);
-			if(RunningMontage.IsValid())PlayChargeMontage(RunningMontage.Get(),RunningContext.MontageRate);
+		if (SlotIndex >= 0 && SlotIndex < SlotStateCount)
+		{
+			FGlyphSlotRuntimeState& SlotState = SlotStates[SlotIndex];
+			SlotState.ChargeGlyph = ExecuteBase;
+			SlotState.ChargeContext = RunningContext;
+			SlotState.ChargeStartTime = GetWorld()->GetTimeSeconds();
+			SlotState.IndexChangeTime = SlotState.ChargeStartTime;
+			SlotState.ChargeIndex = 0;
+			for (int i = 0; i < SlotState.ChargeContext.ChargeContexts.Num(); i++)
+				SlotState.ChargeContext.ChargeContexts[i].ChargeTime /= SlotState.ChargeContext.MontageRate;
+			if (SlotState.ChargeGlyph.IsValid() && SlotState.ChargeContext.ChargeContexts.Num() > SlotState.ChargeIndex
+				&& IsValid(SlotState.ChargeContext.ChargeContexts[SlotState.ChargeIndex].ChargeMontage))
+			{
+				SlotState.ChargeMontage = MakeWeakObjectPtr<UAnimMontage>(SlotState.ChargeContext.ChargeContexts[SlotState.ChargeIndex].ChargeMontage);
+				if (SlotState.ChargeMontage.IsValid())PlayChargeMontage(SlotState.ChargeMontage.Get(), SlotState.ChargeContext.MontageRate);
+			}
 		}
 	}
 	return true;
@@ -354,52 +375,96 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 
 void UC_GlyphInventoryComponent::EndRunningCharge()
 {
-	if (!RunningGlyph.IsValid())return;
-	if (ChargeIndex == -1)return;
-	//M-16：刻印或所属 Ability 失效时中断蓄力，不再激活
-	if (!IsRunningChargeValid()) {
-		AbortRunningCharge();
-		return;
-	}
-
-	if (ChargeIndex < RunningContext.ChargeContexts.Num()) {
-		ChargeIndex = -1;
-		if (RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
-		RunningMontage = nullptr;
-		if (!IsValid(GetWorld())) {
-			RunningGlyph = nullptr;
-			return;
-		}
-		SettleCharge(RunningContext, GetWorld()->GetTimeSeconds() - ChargeStartTime);
-		//D2-1：蓄力结算后做最终钳制
-		ClampConfigurationContext(RunningContext);
-		UC_GlyphBase* Glyph = RunningGlyph.Get();
-		if (IsValid(Glyph)) {
-			Glyph->RunningConfiguration = RunningContext;
-			Glyph->ActivateGlyph();
-		}
-		RunningGlyph = nullptr;
+	//12 枚：无参版本兼容旧调用——结算所有槽的进行中蓄力
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		ReleaseChargeForSlot(SlotStates[Index]);
 	}
 }
 
-bool UC_GlyphInventoryComponent::IsRunningChargeValid() const
+bool UC_GlyphInventoryComponent::IsChargeValidForSlot(const FGlyphSlotRuntimeState& State) const
 {
-	const UC_GlyphBase* Glyph = RunningGlyph.Get();
+	const UC_GlyphBase* Glyph = State.ChargeGlyph.Get();
 	if (!IsValid(Glyph) || !Glyph->OwningAbility.IsValid())return false;
 
 	const UC_GameplayAbility* Ability = Cast<UC_GameplayAbility>(Glyph->OwningAbility.Get());
 	return IsValid(Ability) && Ability->IsActive();
 }
 
-void UC_GlyphInventoryComponent::AbortRunningCharge()
+void UC_GlyphInventoryComponent::AbortChargeForSlot(FGlyphSlotRuntimeState& State)
 {
-	if (ChargeIndex != -1) {
+	if (State.ChargeIndex != -1) {
 		UE_LOG(LogGlyph, Warning, TEXT("Charge aborted: running glyph or owning ability is no longer valid"));
 	}
-	ChargeIndex = -1;
-	if (RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
-	RunningMontage = nullptr;
-	RunningGlyph = nullptr;
+	State.ChargeIndex = -1;
+	if (State.ChargeMontage.IsValid())StopChargeMontage(State.ChargeMontage.Get());
+	State.ChargeMontage = nullptr;
+	State.ChargeGlyph = nullptr;
+}
+
+void UC_GlyphInventoryComponent::ReleaseChargeForSlot(FGlyphSlotRuntimeState& State)
+{
+	if (!State.ChargeGlyph.IsValid())return;
+	if (State.ChargeIndex == -1)return;
+	//M-16：刻印或所属 Ability 失效时中断蓄力，不再激活
+	if (!IsChargeValidForSlot(State)) {
+		AbortChargeForSlot(State);
+		return;
+	}
+
+	if (State.ChargeIndex < State.ChargeContext.ChargeContexts.Num()) {
+		State.ChargeIndex = -1;
+		if (State.ChargeMontage.IsValid())StopChargeMontage(State.ChargeMontage.Get());
+		State.ChargeMontage = nullptr;
+		if (!IsValid(GetWorld())) {
+			State.ChargeGlyph = nullptr;
+			return;
+		}
+		SettleCharge(State.ChargeContext, GetWorld()->GetTimeSeconds() - State.ChargeStartTime);
+		//D2-1：蓄力结算后做最终钳制
+		ClampConfigurationContext(State.ChargeContext);
+		UC_GlyphBase* Glyph = State.ChargeGlyph.Get();
+		if (IsValid(Glyph)) {
+			Glyph->RunningConfiguration = State.ChargeContext;
+			Glyph->ActivateGlyph();
+		}
+		State.ChargeGlyph = nullptr;
+	}
+}
+
+void UC_GlyphInventoryComponent::TickChargeForSlot(FGlyphSlotRuntimeState& State)
+{
+	if (!State.ChargeGlyph.IsValid() || State.ChargeIndex == -1)return;
+	if (!IsValid(GetWorld()))return;
+
+	//M-16：刻印或所属 Ability 失效时中断蓄力，不再激活
+	if (!IsChargeValidForSlot(State)) {
+		AbortChargeForSlot(State);
+		return;
+	}
+	if (State.ChargeIndex >= State.ChargeContext.ChargeContexts.Num()) {
+		//蓄满：结算并激活
+		State.ChargeIndex = -1;
+		if (State.ChargeMontage.IsValid())StopChargeMontage(State.ChargeMontage.Get());
+		State.ChargeMontage = nullptr;
+		SettleCharge(State.ChargeContext, GetWorld()->GetTimeSeconds() - State.ChargeStartTime);
+		//D2-1：蓄力结算后做最终钳制
+		ClampConfigurationContext(State.ChargeContext);
+		UC_GlyphBase* Glyph = State.ChargeGlyph.Get();
+		if (IsValid(Glyph)) {
+			Glyph->RunningConfiguration = State.ChargeContext;
+			Glyph->ActivateGlyph();
+		}
+		State.ChargeGlyph = nullptr;
+	}
+	else if (State.ChargeIndex >= 0 && (GetWorld()->GetTimeSeconds() - State.IndexChangeTime) >= State.ChargeContext.ChargeContexts[State.ChargeIndex].ChargeTime) {
+		State.ChargeIndex++;
+		if (State.ChargeGlyph.IsValid() && State.ChargeContext.ChargeContexts.Num() > State.ChargeIndex && IsValid(State.ChargeContext.ChargeContexts[State.ChargeIndex].ChargeMontage)) {
+			State.ChargeMontage = MakeWeakObjectPtr<UAnimMontage>(State.ChargeContext.ChargeContexts[State.ChargeIndex].ChargeMontage);
+			if (State.ChargeMontage.IsValid())PlayChargeMontage(State.ChargeMontage.Get(), State.ChargeContext.MontageRate);
+		}
+		State.IndexChangeTime = GetWorld()->GetTimeSeconds();
+	}
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::GetSlotContent(EGlyphType Type)
@@ -567,7 +632,10 @@ bool UC_GlyphInventoryComponent::IsGlyphInInventory(const UC_GlyphBase* Glyph) c
 bool UC_GlyphInventoryComponent::IsGlyphExecuting(const UC_GlyphBase* Glyph) const
 {
 	if (!IsValid(Glyph))return false;
-	if (RunningGlyph.Get() == Glyph)return true;
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		if (SlotStates[Index].ExecutingGlyph.Get() == Glyph || SlotStates[Index].ChargeGlyph.Get() == Glyph) return true;
+	}
 
 	const UGameplayAbility* Ability = Glyph->OwningAbility.Get();
 	return IsValid(Ability) && Ability->IsActive();
@@ -1059,34 +1127,260 @@ void UC_GlyphInventoryComponent::TickComponent(float DeltaTime, ELevelTick TickT
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 	if (!IsValid(GetWorld()))return;
-	if (ChargeIndex != -1) {
-		//M-16：刻印或所属 Ability 失效时中断蓄力，不再激活
-		if (!IsRunningChargeValid()) {
-			AbortRunningCharge();
-			return;
+
+	//12 枚：蓄力按槽推进
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		TickChargeForSlot(SlotStates[Index]);
+	}
+}
+
+//---- 12 枚：槽状态下标 ----
+
+bool UC_GlyphInventoryComponent::IsValidSlotStateIndex(EGlyphType SlotType)
+{
+	const int32 Index = static_cast<int32>(SlotType);
+	return Index >= 0 && Index < SlotStateCount;
+}
+
+//---- 12 枚：输入管线（§3.4）----
+
+bool UC_GlyphInventoryComponent::HandleSlotInputPressed(EGlyphType SlotType)
+{
+	if (!IsValidSlotStateIndex(SlotType)) return false;
+	FGlyphSlotRuntimeState& State = SlotStates[static_cast<int32>(SlotType)];
+	UWorld* World = GetWorld();
+
+	//记录按下状态（按住不自动连发；转场/菜单/死亡吞掉的按下不走这里）
+	State.bInputHeld = true;
+	State.InputPressedTime = IsValid(World) ? World->GetTimeSeconds() : 0.0;
+
+	//1. 该槽有未过期输入窗口 → 触发回调并消费本次按下
+	if (State.bWindowOpen)
+	{
+		const double Now = IsValid(World) ? World->GetTimeSeconds() : 0.0;
+		if (Now <= State.WindowExpireTime)
+		{
+			TFunction<void(int32)> Callback = MoveTemp(State.WindowCallback);
+			const int32 StageIndex = State.WindowStageIndex;
+			State.bWindowOpen = false;
+			State.WindowCallback = nullptr;
+			//记录已消费窗口：同刻印同槽回调内重开窗口时 StageIndex +1（多段输入）
+			State.LastClosedWindowOwner = State.WindowOwnerGlyph;
+			State.LastClosedStageIndex = StageIndex;
+			State.WindowOwnerGlyph = nullptr;
+			if (Callback) Callback(StageIndex);
+			return true;
 		}
-		if (ChargeIndex >= RunningContext.ChargeContexts.Num()) {
-			ChargeIndex = -1;
-			if(RunningMontage.IsValid())StopChargeMontage(RunningMontage.Get());
-			RunningMontage = nullptr;
-			SettleCharge(RunningContext, GetWorld()->GetTimeSeconds() - ChargeStartTime);
-			//D2-1：蓄力结算后做最终钳制
-			ClampConfigurationContext(RunningContext);
-			UC_GlyphBase* Glyph = RunningGlyph.Get();
-			if (IsValid(Glyph)) {
-				Glyph->RunningConfiguration = RunningContext;
-				Glyph->ActivateGlyph();
-			}
-			RunningGlyph = nullptr;
+		//过期：按下时懒判定并关闭
+		State.bWindowOpen = false;
+		State.WindowCallback = nullptr;
+		State.WindowOwnerGlyph = nullptr;
+	}
+
+	//2. 该槽有执行中刻印 → 执行中按下钩子
+	if (UC_GlyphBase* ExecutingGlyph = State.ExecutingGlyph.Get())
+	{
+		ExecutingGlyph->OnSlotInputPressed(SlotType);
+		return true;
+	}
+
+	//3. 都没有 → 返回 false，由 Controller 照旧激活 Ability
+	return false;
+}
+
+void UC_GlyphInventoryComponent::HandleSlotInputReleased(EGlyphType SlotType)
+{
+	if (!IsValidSlotStateIndex(SlotType)) return;
+	FGlyphSlotRuntimeState& State = SlotStates[static_cast<int32>(SlotType)];
+
+	const bool bWasHeld = State.bInputHeld;
+	State.bInputHeld = false;
+	State.InputPressedTime = -1.0;
+	//被转场/菜单/死亡吞掉的按下不触发松开
+	if (!bWasHeld) return;
+
+	//1. 该槽正在蓄力 → 现有蓄力结算并激活
+	if (State.ChargeGlyph.IsValid() && State.ChargeIndex != -1)
+	{
+		ReleaseChargeForSlot(State);
+		return;
+	}
+
+	//2. 该槽有执行中刻印 → 松开钩子（岩片普攻松开 → 盾击）
+	if (UC_GlyphBase* ExecutingGlyph = State.ExecutingGlyph.Get())
+	{
+		ExecutingGlyph->OnSlotInputReleased(SlotType);
+	}
+	//3. 被窗口消费过的按下且无执行中刻印 → 空操作
+}
+
+bool UC_GlyphInventoryComponent::IsSlotInputHeld(EGlyphType SlotType) const
+{
+	if (!IsValidSlotStateIndex(SlotType)) return false;
+	return SlotStates[static_cast<int32>(SlotType)].bInputHeld;
+}
+
+float UC_GlyphInventoryComponent::GetSlotHeldDuration(EGlyphType SlotType) const
+{
+	if (!IsValidSlotStateIndex(SlotType)) return 0.f;
+	const FGlyphSlotRuntimeState& State = SlotStates[static_cast<int32>(SlotType)];
+	if (!State.bInputHeld) return 0.f;
+	const UWorld* World = GetWorld();
+	if (!IsValid(World)) return 0.f;
+	return static_cast<float>(FMath::Max(0.0, World->GetTimeSeconds() - State.InputPressedTime));
+}
+
+//---- 灰盒美术（§8.1 D2）：蓄力只读查询 ----
+
+bool UC_GlyphInventoryComponent::IsCharging() const
+{
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		const FGlyphSlotRuntimeState& State = SlotStates[Index];
+		if (State.ChargeGlyph.IsValid() && State.ChargeIndex != -1) return true;
+	}
+	return false;
+}
+
+float UC_GlyphInventoryComponent::GetChargeProgress01() const
+{
+	const UWorld* World = GetWorld();
+	if (!IsValid(World)) return 0.f;
+	const float Now = World->GetTimeSeconds();
+
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		const FGlyphSlotRuntimeState& State = SlotStates[Index];
+		if (!State.ChargeGlyph.IsValid() || State.ChargeIndex == -1) continue;
+
+		//总蓄力时长 = 各段 ChargeTime 之和（已按 MontageRate 缩放）；进度 = 已蓄时长 / 总时长
+		float TotalTime = 0.f;
+		for (const FGlyphChargeContext& ChargeContext : State.ChargeContext.ChargeContexts)
+		{
+			TotalTime += ChargeContext.ChargeTime;
 		}
-		else if ((GetWorld()->GetTimeSeconds() - IndexChangeTime) >= RunningContext.ChargeContexts[ChargeIndex].ChargeTime) {
-			ChargeIndex++;
-			if (RunningGlyph.IsValid() && RunningContext.ChargeContexts.Num() > ChargeIndex && IsValid(RunningContext.ChargeContexts[ChargeIndex].ChargeMontage)) {
-				RunningMontage = MakeWeakObjectPtr<UAnimMontage>(RunningContext.ChargeContexts[ChargeIndex].ChargeMontage);
-				if (RunningMontage.IsValid())PlayChargeMontage(RunningMontage.Get(), RunningContext.MontageRate);
-			}
-			IndexChangeTime = GetWorld()->GetTimeSeconds();
+		if (TotalTime <= 0.f) return 0.f;
+		return FMath::Clamp((Now - State.ChargeStartTime) / TotalTime, 0.f, 1.f);
+	}
+	return 0.f;
+}
+
+bool UC_GlyphInventoryComponent::OpenInputWindow(EGlyphType SlotType, UC_GlyphBase* OwnerGlyph, float Duration, TFunction<void(int32 StageIndex)> OnTriggered)
+{
+	if (!IsValidSlotStateIndex(SlotType) || !IsValid(OwnerGlyph) || Duration <= 0.f) return false;
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) return false;
+
+	FGlyphSlotRuntimeState& State = SlotStates[static_cast<int32>(SlotType)];
+	const bool bWasOpen = State.bWindowOpen;
+
+	//回调内重开（上一窗口刚被消费）：同刻印同槽 StageIndex +1；其余从 0 开始
+	const bool bContinuing = !bWasOpen
+		&& State.LastClosedWindowOwner.Get() == OwnerGlyph
+		&& State.LastClosedStageIndex >= 0;
+	const int32 NextStageIndex = bContinuing ? State.LastClosedStageIndex + 1 : 0;
+	//消费掉“刚关闭窗口”记录：后续非回调重开的窗口重新从 0 开始
+	State.LastClosedWindowOwner = nullptr;
+	State.LastClosedStageIndex = -1;
+
+	State.bWindowOpen = true;
+	State.WindowExpireTime = World->GetTimeSeconds() + Duration;
+	State.WindowOwnerGlyph = OwnerGlyph;
+	State.WindowCallback = MoveTemp(OnTriggered);
+	State.WindowStageIndex = NextStageIndex;
+	return true;
+}
+
+void UC_GlyphInventoryComponent::CloseInputWindow(EGlyphType SlotType)
+{
+	if (!IsValidSlotStateIndex(SlotType)) return;
+	FGlyphSlotRuntimeState& State = SlotStates[static_cast<int32>(SlotType)];
+	State.bWindowOpen = false;
+	State.WindowCallback = nullptr;
+	State.WindowOwnerGlyph = nullptr;
+	State.LastClosedWindowOwner = nullptr;
+	State.LastClosedStageIndex = -1;
+}
+
+void UC_GlyphInventoryComponent::CloseInputWindowsOwnedBy(const UC_GlyphBase* OwnerGlyph)
+{
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		FGlyphSlotRuntimeState& State = SlotStates[Index];
+		if (State.WindowOwnerGlyph.Get() == OwnerGlyph)
+		{
+			State.bWindowOpen = false;
+			State.WindowCallback = nullptr;
+			State.WindowOwnerGlyph = nullptr;
 		}
+		if (State.LastClosedWindowOwner.Get() == OwnerGlyph)
+		{
+			State.LastClosedWindowOwner = nullptr;
+			State.LastClosedStageIndex = -1;
+		}
+	}
+}
+
+UC_GlyphBase* UC_GlyphInventoryComponent::GetExecutingGlyph(EGlyphType SlotType) const
+{
+	if (!IsValidSlotStateIndex(SlotType)) return nullptr;
+	return SlotStates[static_cast<int32>(SlotType)].ExecutingGlyph.Get();
+}
+
+void UC_GlyphInventoryComponent::NotifyAbilityEnded(UGameplayAbility* Ability)
+{
+	if (!IsValid(Ability)) return;
+
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		FGlyphSlotRuntimeState& State = SlotStates[Index];
+		if (State.ExecutingAbility.Get() != Ability) continue;
+
+		UC_GlyphBase* ExecutingGlyph = State.ExecutingGlyph.Get();
+
+		//蓄力中断
+		if (State.ChargeGlyph.IsValid())
+		{
+			if (State.ChargeIndex != -1) AbortChargeForSlot(State);
+			State.ChargeGlyph = nullptr;
+			State.ChargeIndex = -1;
+		}
+
+		//关闭该槽输入窗口
+		State.bWindowOpen = false;
+		State.WindowCallback = nullptr;
+		State.WindowOwnerGlyph = nullptr;
+		State.LastClosedWindowOwner = nullptr;
+		State.LastClosedStageIndex = -1;
+
+		State.ExecutingGlyph = nullptr;
+		State.ExecutingAbility = nullptr;
+
+		//执行刻印清理（时间轴 / 计时器 / 输入窗口 / 受击回调 / ... + OnExecutionEnded）
+		if (IsValid(ExecutingGlyph))
+		{
+			ExecutingGlyph->CleanupExecution();
+		}
+		break;
+	}
+}
+
+void UC_GlyphInventoryComponent::HandleOwnerDamagedInterrupt()
+{
+	//受击中断：收集后统一触发，避免 InterruptExecution 清理槽位状态时打断迭代
+	TArray<UC_GlyphBase*> InterruptGlyphs;
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		UC_GlyphBase* ExecutingGlyph = SlotStates[Index].ExecutingGlyph.Get();
+		if (IsValid(ExecutingGlyph) && ExecutingGlyph->bInterruptOnDamaged)
+		{
+			InterruptGlyphs.AddUnique(ExecutingGlyph);
+		}
+	}
+	for (UC_GlyphBase* Glyph : InterruptGlyphs)
+	{
+		Glyph->InterruptExecution();
 	}
 }
 
@@ -1238,4 +1532,10 @@ void UC_GlyphInventoryComponent::ApplyChargeRate(FGlyphConfigurationContext& Con
 	Context.SpawnActorContext.FireSpeed *= (Context.ChargeContexts[Index].SpawnActorSpeedRate - 1.f) * TimeRate + 1.f;
 	Context.EffectTime *= (Context.ChargeContexts[Index].EffectTimeRate - 1.f) * TimeRate + 1.f;
 	Context.MoveFactor *= (Context.ChargeContexts[Index].MoveFactorRate - 1.f) * TimeRate + 1.f;
+
+	//12 枚：该段蓄满时叠加击退距离（部分蓄力不叠加，§3.3）
+	if (TimeRate >= 1.f)
+	{
+		Context.SpawnActorContext.KnockbackDistance += Context.ChargeContexts[Index].KnockbackDistance;
+	}
 }

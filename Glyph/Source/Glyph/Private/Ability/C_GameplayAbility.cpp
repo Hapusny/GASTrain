@@ -16,7 +16,22 @@ void UC_GameplayAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle
 	if(!GIC->ActivateSlotGlyph(SlotType,this))EndAbility(Handle, ActorInfo, ActivationInfo,false,true);
 }
 
-void UC_GameplayAbility::EndAbilityFormRef()
+void UC_GameplayAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
-	EndAbility(GetCurrentAbilitySpecHandle(),GetCurrentActorInfo(),GetCurrentActivationInfo(),true,false);
+	//12 枚：通知 Inventory 清理该 Ability 的执行刻印（时间轴 / 计时器 / 输入窗口 / 受击回调等）
+	const FGameplayAbilityActorInfo* Info = ActorInfo ? ActorInfo : CurrentActorInfo;
+	AActor* AvatarActor = Info ? Info->AvatarActor.Get() : nullptr;
+	if (AC_BaseCharacter* BaseCharacter = Cast<AC_BaseCharacter>(AvatarActor))
+	{
+		if (UC_GlyphInventoryComponent* GIC = BaseCharacter->GlyphInventoryComponent)
+		{
+			GIC->NotifyAbilityEnded(this);
+		}
+	}
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+void UC_GameplayAbility::EndAbilityFormRef(bool bWasCancelled)
+{
+	EndAbility(GetCurrentAbilitySpecHandle(),GetCurrentActorInfo(),GetCurrentActivationInfo(),true,bWasCancelled);
 }

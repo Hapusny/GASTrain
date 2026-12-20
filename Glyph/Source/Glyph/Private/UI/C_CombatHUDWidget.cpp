@@ -31,7 +31,7 @@
 
 namespace
 {
-	FString GetPhaseName(EGamePhase Phase)
+	FString GetHUDPhaseName(EGamePhase Phase)
 	{
 		const UEnum* PhaseEnum = StaticEnum<EGamePhase>();
 		return IsValid(PhaseEnum) ? PhaseEnum->GetNameStringByValue(static_cast<int64>(Phase)) : TEXT("Unknown");
@@ -290,7 +290,7 @@ void UC_CombatHUDWidget::NativeConstruct()
 	}
 
 	const AC_GameState* GameState = GetGlyphGameState();
-	const FString PhaseName = GameState ? GetPhaseName(GameState->GetCurrentPhase()) : TEXT("None");
+	const FString PhaseName = GameState ? GetHUDPhaseName(GameState->GetCurrentPhase()) : TEXT("None");
 	UE_LOG(LogGlyph, Log, TEXT("CombatHUD constructed: Player=%s Layer=%d Phase=%s"),
 		*GetNameSafe(GetPlayerCharacter()), GameState ? GameState->GetCurrentLayer() : 0, *PhaseName);
 }
@@ -314,7 +314,7 @@ void UC_CombatHUDWidget::NativeDestruct()
 
 void UC_CombatHUDWidget::HandleFlowChanged(EGamePhase NewPhase, int32 NewLayer)
 {
-	UE_LOG(LogGlyph, Log, TEXT("CombatHUD flow: Layer=%d Phase=%s"), NewLayer, *GetPhaseName(NewPhase));
+	UE_LOG(LogGlyph, Log, TEXT("CombatHUD flow: Layer=%d Phase=%s"), NewLayer, *GetHUDPhaseName(NewPhase));
 	RefreshFlow();
 	RefreshEnemies();
 }
@@ -367,7 +367,7 @@ void UC_CombatHUDWidget::RefreshFlow()
 
 	if (IsValid(FlowText))
 	{
-		FlowText->SetText(FText::FromString(FString::Printf(TEXT("Layer %d/%d  %s"), Layer, LayerCount, *GetPhaseName(Phase))));
+		FlowText->SetText(FText::FromString(FString::Printf(TEXT("Layer %d/%d  %s"), Layer, LayerCount, *GetHUDPhaseName(Phase))));
 	}
 
 	if (IsValid(SkipText))

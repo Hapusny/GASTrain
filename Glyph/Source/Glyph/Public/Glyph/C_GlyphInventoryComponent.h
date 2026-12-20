@@ -30,6 +30,37 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGlyphResonanceGained, FName, Glyph
 //D2-5：预设保存/应用后广播；UI 刷新摘要与冷却
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGlyphPresetChanged);
 
+//12 枚：每槽执行 / 输入 / 蓄力 / 输入窗口运行时状态（索引 = EGlyphType 数值）
+struct FGlyphSlotRuntimeState
+{
+	//当前执行刻印与 Ability（含蓄力期间）
+	TWeakObjectPtr<UC_GlyphBase> ExecutingGlyph;
+	TWeakObjectPtr<UGameplayAbility> ExecutingAbility;
+
+	//输入按住状态（按住不自动连发）
+	bool bInputHeld = false;
+	double InputPressedTime = -1.0;
+
+	//蓄力状态（按槽路由，松开不再三槽共用）
+	TWeakObjectPtr<UC_GlyphBase> ChargeGlyph;
+	FGlyphConfigurationContext ChargeContext;
+	TWeakObjectPtr<UAnimMontage> ChargeMontage;
+	int32 ChargeIndex = -1;
+	float ChargeStartTime = 0.f;
+	float IndexChangeTime = 0.f;
+
+	//输入窗口（每槽至多一个）
+	bool bWindowOpen = false;
+	double WindowExpireTime = 0.0;
+	TWeakObjectPtr<UC_GlyphBase> WindowOwnerGlyph;
+	TFunction<void(int32)> WindowCallback;
+	int32 WindowStageIndex = 0;
+
+	//上一次被触发（消费）的窗口：同刻印同槽回调内重开窗口时 StageIndex +1
+	TWeakObjectPtr<UC_GlyphBase> LastClosedWindowOwner;
+	int32 LastClosedStageIndex = -1;
+};
+
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent) )
 class GLYPH_API UC_GlyphInventoryComponent : public UActorComponent
 {
@@ -71,6 +102,43 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	void EndRunningCharge();
+
+	//---- 12 枚：输入管线 / 执行状态（§3.4 / §3.5）----
+
+	//按下：未过期输入窗口 → 消费并回调；否则执行中刻印 OnSlotInputPressed；都没有返回 false 由 Controller 激活 Ability
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Input")
+	bool HandleSlotInputPressed(EGlyphType SlotType);
+
+	//松开：该槽蓄力 → 结算并激活；否则执行中刻印 OnSlotInputReleased；被吞掉/无刻印为空操作
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Input")
+	void HandleSlotInputReleased(EGlyphType SlotType);
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
+	bool IsSlotInputHeld(EGlyphType SlotType) const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
+	float GetSlotHeldDuration(EGlyphType SlotType) const;
+
+	//灰盒美术（§8.1 D2）：蓄力只读查询（蓄力 Halo 进度环驱动器用）
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
+	bool IsCharging() const;
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
+	float GetChargeProgress01() const;
+
+	//输入窗口（每槽至多一个；过期在按下时懒判定；开窗刻印执行结束自动关闭）
+	bool OpenInputWindow(EGlyphType SlotType, UC_GlyphBase* OwnerGlyph, float Duration, TFunction<void(int32 StageIndex)> OnTriggered);
+	void CloseInputWindow(EGlyphType SlotType);
+	void CloseInputWindowsOwnedBy(const UC_GlyphBase* OwnerGlyph);
+
+	//Ability 结束通知（自然结束 / 打断 / 取消同一清理路径）
+	void NotifyAbilityEnded(UGameplayAbility* Ability);
+
+	//受击中断：执行刻印 bInterruptOnDamaged 时打断其执行（§3.5）
+	void HandleOwnerDamagedInterrupt();
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
+	UC_GlyphBase* GetExecutingGlyph(EGlyphType SlotType) const;
 
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	UC_GlyphBase* GetSlotContent(EGlyphType Type);
@@ -264,24 +332,24 @@ private:
 
 	void UnbindGlyph();
 
-	//M-16：蓄力有效性检查与中断
-	bool IsRunningChargeValid() const;
+	//---- 12 枚：每槽执行 / 输入 / 蓄力 / 输入窗口状态 ----
 
-	void AbortRunningCharge();
+	static constexpr int32 SlotStateCount = 7; // EGlyphType：None=0 … MoveVariant=6
+
+	FGlyphSlotRuntimeState SlotStates[SlotStateCount];
+
+	static bool IsValidSlotStateIndex(EGlyphType SlotType);
+
+	//M-16：蓄力有效性检查与中断（按槽）
+	bool IsChargeValidForSlot(const FGlyphSlotRuntimeState& State) const;
+
+	void AbortChargeForSlot(FGlyphSlotRuntimeState& State);
+
+	void ReleaseChargeForSlot(FGlyphSlotRuntimeState& State);
+
+	void TickChargeForSlot(FGlyphSlotRuntimeState& State);
 
 	//ChargeInput
-	TWeakObjectPtr<UC_GlyphBase> RunningGlyph;
-
-	FGlyphConfigurationContext RunningContext;
-
-	TWeakObjectPtr<UAnimMontage>RunningMontage;
-
-	int32  ChargeIndex = -1;
-
-	float ChargeStartTime = 0.f;
-
-	float IndexChangeTime = 0.f;
-
 	void PlayChargeMontage(UAnimMontage* Montage,float Rate);
 
 	void StopChargeMontage(UAnimMontage* Montage);

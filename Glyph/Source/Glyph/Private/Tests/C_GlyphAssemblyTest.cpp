@@ -112,9 +112,9 @@ bool FGlyphAssemblyOrderTest::RunTest(const FString& Parameters)
 	const FGlyphConfigurationContext Ordered = BuildRunningContext(Glyph, Variant, EGlyphType::AttackBase, 3, Affixes);
 	TestEqual(TEXT("Order Level->Affix->Variant Damage"), Ordered.Damage, 330.f);
 
-	//变位写入 Cooldown/MontageRate 应被忽略
+	//变位写入 Cooldown 仍被忽略；MontageRate 已解禁（§3.3 轻风/岩片变位需要）
 	TestEqual(TEXT("Variant Cooldown write ignored"), Ordered.Cooldown, 10.f);
-	TestEqual(TEXT("Variant MontageRate write ignored"), Ordered.MontageRate, 1.f);
+	TestEqual(TEXT("Variant MontageRate write allowed"), Ordered.MontageRate, 0.5f);
 
 	return true;
 }

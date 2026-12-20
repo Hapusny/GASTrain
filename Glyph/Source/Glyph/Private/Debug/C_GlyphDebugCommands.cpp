@@ -13,6 +13,8 @@
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Ability/C_AttributeSet.h"
+#include "Ability/C_Tags.h"
+#include "AbilitySystemComponent.h"
 #include "Character/C_BaseCharacter.h"
 #include "Enemy/C_EnemyBase.h"
 #include "Enemy/C_SmallMobCharacter.h"
@@ -94,10 +96,24 @@ namespace GlyphDebugCommands
 			&& !Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists);
 	}
 
-	//可收集内容：有稳定 ID 与元素；排除模板刻印（Base）与默认回退刻印（无元素）
+	//12 枚：叶子类去重——已有已加载的刻印子类时，父类不再算作一枚可收集刻印
+	//（C++ 类单独存在时计入；用户建好 BP 子类后只认 BP 子类）
+	bool HasLoadedGlyphSubclass(const UClass* Class)
+	{
+		for (TObjectIterator<UClass> It; It; ++It)
+		{
+			UClass* Candidate = *It;
+			if (Candidate == Class || !Candidate->IsChildOf(Class))continue;
+			if (IsGlyphClass(Candidate))return true;
+		}
+		return false;
+	}
+
+	//可收集内容：有稳定 ID 与元素；排除模板刻印（Base）与默认回退刻印（无元素）；只取叶子类
 	bool IsCollectibleGlyphClass(UClass* Class)
 	{
 		if (!IsGlyphClass(Class))return false;
+		if (HasLoadedGlyphSubclass(Class))return false;
 
 		const UC_GlyphBase* DefaultObject = Class->GetDefaultObject<UC_GlyphBase>();
 		if (!IsValid(DefaultObject))return false;
@@ -114,6 +130,8 @@ namespace GlyphDebugCommands
 		{
 			UClass* Class = *It;
 			if (!IsGlyphClass(Class))continue;
+			//12 枚：叶子类去重（父类在已有已加载子类时跳过）
+			if (HasLoadedGlyphSubclass(Class))continue;
 
 			const UC_GlyphBase* DefaultObject = Class->GetDefaultObject<UC_GlyphBase>();
 			if (!IsValid(DefaultObject))continue;
@@ -672,6 +690,44 @@ namespace GlyphDebugCommands
 		const FName AnomalyType(*Args[0]);
 		GameMode->ApplyAnomalyForDebug(AnomalyType);
 		Report(FString::Printf(TEXT("Glyph.Anomaly: applied '%s'"), *Args[0]), true);
+	}
+
+	//12 枚（P1）：调试——直接激活玩家指定槽 Ability（无输入设备时做无头冒烟）
+	void HandleCast(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.Cast: world is invalid"), false);
+			return;
+		}
+
+		AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(World, 0));
+		if (!IsValid(PlayerCharacter))
+		{
+			Report(TEXT("Glyph.Cast: player character not found"), false);
+			return;
+		}
+
+		UAbilitySystemComponent* ASC = PlayerCharacter->GetAbilitySystemComponent();
+		if (!IsValid(ASC))
+		{
+			Report(TEXT("Glyph.Cast: ASC not found"), false);
+			return;
+		}
+
+		const FString SlotName = Args.Num() > 0 ? Args[0] : FString();
+		FGameplayTag AbilityTag;
+		if (SlotName.Equals(TEXT("Attack"), ESearchCase::IgnoreCase)) AbilityTag = CTags::Abilities::Attack;
+		else if (SlotName.Equals(TEXT("Skill"), ESearchCase::IgnoreCase)) AbilityTag = CTags::Abilities::Skill;
+		else if (SlotName.Equals(TEXT("Move"), ESearchCase::IgnoreCase)) AbilityTag = CTags::Abilities::Move;
+		else
+		{
+			Report(TEXT("Usage: Glyph.Cast <Attack|Skill|Move>"), false);
+			return;
+		}
+
+		const bool bActivated = ASC->TryActivateAbilitiesByTag(AbilityTag.GetSingleTagContainer());
+		Report(FString::Printf(TEXT("Glyph.Cast: %s -> %s"), *SlotName, bActivated ? TEXT("activated") : TEXT("failed")), bActivated);
 	}
 
 	//D3：小怪行为冒烟；直接生成 C++ 基类（无外观），BP 外观由编辑器计划配置
@@ -1483,6 +1539,11 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphSpawnSmallMobCommand(
 	TEXT("Glyph.SpawnSmallMob"),
 	TEXT("Spawn a C++ small mob for behavior smoke. Usage: Glyph.SpawnSmallMob <Melee|Ranged>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSpawnSmallMob));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphCastCommand(
+	TEXT("Glyph.Cast"),
+	TEXT("Activate a player slot ability without input (headless glyph smoke). Usage: Glyph.Cast <Attack|Skill|Move>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleCast));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphPhaseCommand(
 	TEXT("Glyph.Phase"),

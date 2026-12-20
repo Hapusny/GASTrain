@@ -28,12 +28,13 @@ void AC_PlayerController::SetupInputComponent()
 
 	EnhancedInputComponent->BindAction(WalkAction, ETriggerEvent::Triggered, this, &ThisClass::Walk);
 	EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::Look);
-	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Triggered, this, &ThisClass::Attack);
-	EnhancedInputComponent->BindAction(SkillAction, ETriggerEvent::Triggered, this, &ThisClass::Skill);
-	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::Move);
-	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::EndCharge);
-	EnhancedInputComponent->BindAction(SkillAction, ETriggerEvent::Completed, this, &ThisClass::EndCharge);
-	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::EndCharge);
+	//12 枚：三槽改按下沿 Started / 松开沿 Completed；Triggered 不再用于激活（按住不自动连发）
+	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::OnAttackPressed);
+	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::OnAttackReleased);
+	EnhancedInputComponent->BindAction(SkillAction, ETriggerEvent::Started, this, &ThisClass::OnSkillPressed);
+	EnhancedInputComponent->BindAction(SkillAction, ETriggerEvent::Completed, this, &ThisClass::OnSkillReleased);
+	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Started, this, &ThisClass::OnMovePressed);
+	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::OnMoveReleased);
 	EnhancedInputComponent->BindAction(MenuAction, ETriggerEvent::Started, this, &ThisClass::Menu);
 }
 
@@ -68,37 +69,79 @@ void AC_PlayerController::Look(const FInputActionValue& Value)
 	AddPitchInput(LookAxisVector.Y);
 }
 
-void AC_PlayerController::Attack()
+void AC_PlayerController::OnAttackPressed()
 {
 	if (IsPlayerDeathPhase())
 	{
 		ConfirmRestart();
 		return;
 	}
-	if (TrySkipCameraTransition())return;
-	ActivateAbility(CTags::Abilities::Attack);
+	HandleSlotPressed(EGlyphType::AttackBase, CTags::Abilities::Attack);
 }
 
-void AC_PlayerController::Skill()
+void AC_PlayerController::OnAttackReleased()
 {
-	if (IsPlayerDeathPhase())
-	{
-		ConfirmRestart();
-		return;
-	}
-	if (TrySkipCameraTransition())return;
-	ActivateAbility(CTags::Abilities::Skill);
+	if (IsPlayerDeathPhase())return;
+	HandleSlotReleased(EGlyphType::AttackBase);
 }
 
-void AC_PlayerController::Move()
+void AC_PlayerController::OnSkillPressed()
 {
 	if (IsPlayerDeathPhase())
 	{
 		ConfirmRestart();
 		return;
 	}
+	HandleSlotPressed(EGlyphType::SkillBase, CTags::Abilities::Skill);
+}
+
+void AC_PlayerController::OnSkillReleased()
+{
+	if (IsPlayerDeathPhase())return;
+	HandleSlotReleased(EGlyphType::SkillBase);
+}
+
+void AC_PlayerController::OnMovePressed()
+{
+	if (IsPlayerDeathPhase())
+	{
+		ConfirmRestart();
+		return;
+	}
+	HandleSlotPressed(EGlyphType::MoveBase, CTags::Abilities::Move);
+}
+
+void AC_PlayerController::OnMoveReleased()
+{
+	if (IsPlayerDeathPhase())return;
+	HandleSlotReleased(EGlyphType::MoveBase);
+}
+
+void AC_PlayerController::HandleSlotPressed(EGlyphType SlotType, const FGameplayTag& AbilityTag)
+{
+	//12 枚：按下处理（§3.4）——未过期输入窗口消费 / 执行中刻印 OnSlotInputPressed / 否则激活 Ability
+	if (bLookingMenu || IsPlayerDeathPhase())return;
 	if (TrySkipCameraTransition())return;
-	ActivateAbility(CTags::Abilities::Move);
+
+	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (!IsValid(PlayerCharacter))return;
+
+	UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent;
+	if (IsValid(GIC) && GIC->HandleSlotInputPressed(SlotType))return;
+
+	ActivateAbility(AbilityTag);
+}
+
+void AC_PlayerController::HandleSlotReleased(EGlyphType SlotType)
+{
+	if (bLookingMenu || IsPlayerDeathPhase())return;
+
+	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (!IsValid(PlayerCharacter))return;
+
+	UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent;
+	if (!IsValid(GIC))return;
+	GIC->HandleSlotInputReleased(SlotType);
 }
 
 bool AC_PlayerController::TrySkipCameraTransition()
@@ -160,17 +203,6 @@ void AC_PlayerController::Menu()
 		SetInputMode(InputMode);
 		bLookingMenu = true;
 	}
-}
-
-void AC_PlayerController::EndCharge()
-{
-	if (IsPlayerDeathPhase())return;
-
-	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
-	if (!IsValid(PlayerCharacter))return;
-	UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent;
-	if (!IsValid(GIC))return;
-	GIC->EndRunningCharge();
 }
 
 void AC_PlayerController::ActivateAbility(const FGameplayTag& AbilityTag) const

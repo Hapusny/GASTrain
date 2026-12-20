@@ -21,7 +21,31 @@ void UC_AttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 
 		if (RawDamage <= 0.f) return;
 
+		UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
+		AC_BaseCharacter* SelfCharacter = IsValid(ASC) ? Cast<AC_BaseCharacter>(ASC->GetAvatarActor()) : nullptr;
+
+		// 12 枚：§3.6 结算顺序
+		//   1) 抗性（无视抗性动态标签时跳过）
+		//   2) 免伤 → 0；否则乘 易伤 × 减伤（GetIncomingDamageMultiplier）
+		//   3) 护盾先吃伤害
+		//   4) 受击通知（盾反 / 格挡成功判定、受击解除隐身、受击中断判定）
+		//   5) 扣 Health、死亡判定照旧
 		float FinalDamage = CalculateFinalDamage(Data, RawDamage);
+		if (IsValid(SelfCharacter))
+		{
+			if (SelfCharacter->IsDamageImmune())
+			{
+				FinalDamage = 0.f;
+			}
+			else
+			{
+				FinalDamage *= SelfCharacter->GetIncomingDamageMultiplier();
+			}
+			FinalDamage = FMath::Max(0.f, FinalDamage);
+
+			SelfCharacter->AbsorbByShield(FinalDamage);
+			SelfCharacter->NotifyDamageReceived(RawDamage, FinalDamage);
+		}
 		if (FinalDamage <= 0.f) return;
 
 		// 应用最终伤害到 Health
@@ -37,14 +61,10 @@ void UC_AttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 			UClass* SourceGlyphClass = IsValid(SourceGlyph) ? SourceGlyph->GetClass() : nullptr;
 
 			// 调用死亡处理函数
-			UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
-			if (IsValid(ASC)) {
-				AC_BaseCharacter* SelfCharacter = Cast<AC_BaseCharacter>(ASC->GetAvatarActor());
-				if (IsValid(SelfCharacter)) {
-					SelfCharacter->HandleDeath(SourceGlyphClass);
-					if (SourceGlyphClass == nullptr) {
-						UE_LOG(LogGlyph, Log, TEXT("%s died without a valid glyph source"), *GetNameSafe(SelfCharacter));
-					}
+			if (IsValid(SelfCharacter)) {
+				SelfCharacter->HandleDeath(SourceGlyphClass);
+				if (SourceGlyphClass == nullptr) {
+					UE_LOG(LogGlyph, Log, TEXT("%s died without a valid glyph source"), *GetNameSafe(SelfCharacter));
 				}
 			}
 		}
@@ -57,12 +77,12 @@ void UC_AttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, fl
 
 	if (Attribute == GetHealthAttribute())
 	{
-		// 血量限制在 [0, MaxHealth] 区间
+		//血量限制在 [0, MaxHealth] 区间
 		NewValue = FMath::Clamp(NewValue, 0.f, GetMaxHealth());
 	}
 	else if (Attribute == GetMaxHealthAttribute())
 	{
-		// 最大血量不能低于1
+		//最大血量不能低于1
 		NewValue = FMath::Max(NewValue, 1.f);
 	}
 	else if (Attribute == GetFireResistanceAttribute()
@@ -70,7 +90,7 @@ void UC_AttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, fl
 		|| Attribute == GetWindResistanceAttribute()
 		|| Attribute == GetSoilResistanceAttribute())
 	{
-		// 抗性限制在 [0, 1] 区间
+		//抗性限制在 [0, 1] 区间
 		NewValue = FMath::Clamp(NewValue, 0.f, 1.f);
 	}
 }
@@ -79,9 +99,15 @@ float UC_AttributeSet::CalculateFinalDamage(const FGameplayEffectModCallbackData
 {
 	if (RawDamage <= 0.f) return 0.f;
 
-	//获取元素
+	//获取元素（含动态标签）
 	FGameplayTagContainer AllAssetTags;
 	Data.EffectSpec.GetAllAssetTags(AllAssetTags);
+
+	//12 枚：无视抗性（spec 动态标签 CTags.Datas.IgnoreResistance）跳过抗性计算
+	if (AllAssetTags.HasTag(CTags::Datas::IgnoreResistance))
+	{
+		return RawDamage;
+	}
 
 	FGameplayTag ElementType;
 	for (const FGameplayTag& Tag : AllAssetTags)
@@ -112,18 +138,6 @@ float UC_AttributeSet::CalculateFinalDamage(const FGameplayEffectModCallbackData
 		Resistance = GetSoilResistance();
 	}
 
-	float FinalDamage = RawDamage * (1.f - Resistance);
-
-	// 检测Tag
-	UAbilitySystemComponent* ASC = GetOwningAbilitySystemComponent();
-	if (ASC && ASC->HasMatchingGameplayTag(CTags::States::Buffs::Block))
-	{
-		FinalDamage = 0.f;
-	}
-	if (ASC && ASC->HasMatchingGameplayTag(CTags::States::Buffs::DamageReduction))
-	{
-		FinalDamage *= 0.6f;
-	}
-
-	return FMath::Max(0.f, FinalDamage);
+	//12 枚：原 Block / DamageReduction 标签分支已迁入 AC_BaseCharacter 状态层（IsDamageImmune / GetIncomingDamageMultiplier）
+	return FMath::Max(0.f, RawDamage * (1.f - Resistance));
 }

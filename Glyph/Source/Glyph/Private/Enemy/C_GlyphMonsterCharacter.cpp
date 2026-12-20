@@ -26,6 +26,9 @@ namespace
 
 AC_GlyphMonsterCharacter::AC_GlyphMonsterCharacter()
 {
+	//12 枚：刻印怪补开 Tick（基类移速结算 / 状态层懒过期，§3.6 / §3.7）
+	PrimaryActorTick.bCanEverTick = true;
+
 	//D1-1：库存组件只由玩家与刻印怪创建，小怪不持有
 	GlyphInventoryComponent = CreateDefaultSubobject<UC_GlyphInventoryComponent>("GlyphInventoryComponent");
 

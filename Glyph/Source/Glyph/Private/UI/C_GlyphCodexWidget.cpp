@@ -31,7 +31,7 @@ namespace
 		return FullName.FindLastChar(TEXT(':'), SeparatorIndex) ? FullName.Mid(SeparatorIndex + 1) : FullName;
 	}
 
-	FLinearColor GetElementColor(EGlyphAttribute Attribute)
+	FLinearColor GetCodexElementColor(EGlyphAttribute Attribute)
 	{
 		switch (Attribute)
 		{
@@ -211,7 +211,7 @@ void UC_GlyphCodexWidget::RefreshDialog()
 			*PoolStatus);
 
 		const FLinearColor Color = bSeen
-			? GetElementColor(DefaultObject->GlyphAttribute)
+			? GetCodexElementColor(DefaultObject->GlyphAttribute)
 			: FLinearColor(0.45f, 0.45f, 0.5f);
 		AddRow(Line, Color);
 	}

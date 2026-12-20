@@ -12,6 +12,9 @@ AC_EnemyBase::AC_EnemyBase()
 {
 	PrimaryActorTick.bCanEverTick = false;
 
+	//12 枚：阵营判定——玩家与玩家侧召唤 = 0，敌人 = 1
+	TeamId = 1;
+
 	AbilitySystemComponent = CreateDefaultSubobject<UAbilitySystemComponent>("AbilitySystemComponent");
 	AttributeSet = CreateDefaultSubobject<UC_AttributeSet>("AttributeSet");
 }

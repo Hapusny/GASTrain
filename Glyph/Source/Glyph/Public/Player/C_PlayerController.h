@@ -10,6 +10,7 @@ class UInputMappingContext;
 class UInputAction;
 struct FInputActionValue;
 struct FGameplayTag;
+enum class EGlyphType : uint8;
 /**
  * 
  */
@@ -49,15 +50,23 @@ private:
 
 	void Look(const FInputActionValue& Value);
 
-	void Attack();
+	//12 枚：三槽改按下沿（Started）/ 松开沿（Completed），按住不自动连发（§3.4）
+	void OnAttackPressed();
+	void OnAttackReleased();
 
-	void Skill();
+	void OnSkillPressed();
+	void OnSkillReleased();
 
-	void Move();
+	void OnMovePressed();
+	void OnMoveReleased();
 
 	void Menu();
 
-	void EndCharge();
+	//按下：GIC 先处理（未过期输入窗口 / 执行中刻印），未被消费才激活 Ability
+	void HandleSlotPressed(EGlyphType SlotType, const FGameplayTag& AbilityTag);
+
+	//松开：GIC 按槽路由（蓄力结算 / OnSlotInputReleased）
+	void HandleSlotReleased(EGlyphType SlotType);
 
 	void ActivateAbility(const FGameplayTag& AbilityTag)const;
 

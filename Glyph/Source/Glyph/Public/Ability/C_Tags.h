@@ -53,5 +53,8 @@ namespace CTags
 
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Damage);
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Duration);
+
+		//12 枚：无视抗性（伤害 spec 动态标签，结算时跳过抗性）
+		UE_DECLARE_GAMEPLAY_TAG_EXTERN(IgnoreResistance);
 	}
 }
