@@ -10,6 +10,7 @@
 class UC_UIComponent;
 class USpringArmComponent;
 class UCameraComponent;
+class UC_GreyVfxComponent;
 
 //D1-5：小怪波俯视 / Boss 波越肩
 UENUM(BlueprintType)
@@ -77,6 +78,10 @@ public:
 
 	UPROPERTY(VisibleAnywhere,BlueprintReadOnly)
 	TObjectPtr<UC_UIComponent>UIComponent;
+
+	//灰盒美术（C++ 实现）：蓄力 Halo / 连烽层数常驻反馈驱动（Glyph/VFX/C_GreyVfxComponent.h）
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "C|VFX")
+	TObjectPtr<UC_GreyVfxComponent> GreyVfxComponent;
 
 	UPROPERTY(VisibleAnywhere, Category = "Camera");
 	TObjectPtr<USpringArmComponent> CameraBoom;

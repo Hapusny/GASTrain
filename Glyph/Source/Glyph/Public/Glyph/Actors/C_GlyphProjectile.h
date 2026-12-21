@@ -8,6 +8,7 @@
 #include "C_GlyphProjectile.generated.h"
 
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
 //投射物运动模式（§4.6）
 UENUM(BlueprintType)
@@ -84,11 +85,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|Projectile")
 	float GetHitRadius() const;
 
-	//灰盒美术（§8.1 D4）：生成物瞬时表现钩子（"Hit" 每次命中 / "Expire" 消失）；BP 子类挂表现，默认空实现
-	UFUNCTION(BlueprintImplementableEvent, Category = "C|Projectile")
+	//灰盒美术（§8.1 D4）：生成物瞬时表现钩子（"Hit" 每次命中 / "Expire" 消失）
+	//灰盒美术（C++ 实现）：默认实现播 C++ 表现（HitSpark / 小环），BP 子类仍可覆盖
+	UFUNCTION(BlueprintNativeEvent, Category = "C|Projectile")
 	void BP_OnVisualEvent(FName EventName);
 
 private:
+	//灰盒美术（C++ 实现）：默认灰盒外观（球 / 细长条 / 十字 / 扁平圆盘 + 元素色）
+	void ApplyDefaultVisual();
+
 	void TickLinearOrHoming(float DeltaSeconds);
 	void TickBoomerang(float DeltaSeconds);
 	void TickOrbit(float DeltaSeconds);
@@ -116,4 +121,14 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> MeshComponent;
+
+	//灰盒美术（C++ 实现）：十字剑气副条 + 元素色 MID
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> CrossMeshComponent;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> BodyMID;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> CrossMID;
 };

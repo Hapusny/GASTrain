@@ -9,6 +9,7 @@
 
 class USphereComponent;
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
 //粉尘参数（燃屑；含 TFunction 无、纯 C++ 结构）
 struct FGlyphDustParams
@@ -51,10 +52,14 @@ public:
 	bool IsTriggered() const { return bTriggered; }
 
 	//灰盒美术（§8.1 D4）：生成物瞬时表现钩子（"Explode" 大爆炸 / "SmallExplode" 自然消失小爆炸）
-	UFUNCTION(BlueprintImplementableEvent, Category = "C|Dust")
+	//灰盒美术（C++ 实现）：默认实现播 C++ 表现（Burst + HitSpark），BP 子类仍可覆盖
+	UFUNCTION(BlueprintNativeEvent, Category = "C|Dust")
 	void BP_OnVisualEvent(FName EventName);
 
 private:
+	//灰盒美术（C++ 实现）：默认灰盒外观（火色半透明球 + 中心自发光核，呼吸 ~1s）
+	void ApplyDefaultVisual();
+
 	//自然消失：小爆炸（同为火属性，同样会连锁）
 	void TriggerSmallExplosion();
 	void Explode(float InDamage, float Knockback);
@@ -72,4 +77,14 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> MeshComponent;
+
+	//灰盒美术（C++ 实现）：中心自发光核 + 元素色 MID
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> CoreMeshComponent;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> BodyMID;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> CoreMID;
 };

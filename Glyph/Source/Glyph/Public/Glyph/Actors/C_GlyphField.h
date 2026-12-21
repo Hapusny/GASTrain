@@ -8,6 +8,7 @@
 #include "C_GlyphField.generated.h"
 
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
 //场的几何形状（Sphere 球形；Segment 线段，沿路径）
 UENUM(BlueprintType)
@@ -70,10 +71,14 @@ public:
 	float GetFieldRadius() const;
 
 	//灰盒美术（§8.1 D4）：生成物瞬时表现钩子（"Begin" 生成 / "Explode" 结束爆散 / "Expire" 消失）
-	UFUNCTION(BlueprintImplementableEvent, Category = "C|Field")
+	//灰盒美术（C++ 实现）：默认实现播 C++ 表现（结束爆散），BP 子类仍可覆盖
+	UFUNCTION(BlueprintNativeEvent, Category = "C|Field")
 	void BP_OnVisualEvent(FName EventName);
 
 private:
+	//灰盒美术（C++ 实现）：默认灰盒外观（球 + 地面环 / 长条 + 端点小球 + 元素色半透明呼吸）
+	void ApplyDefaultVisual();
+
 	//场内目标（Sphere：球内；Segment：到线段距离 ≤ Width/2）
 	TArray<AActor*> CollectTargets() const;
 	void ApplyFieldTick();
@@ -90,4 +95,20 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> MeshComponent;
+
+	//灰盒美术（C++ 实现）：地面环（Sphere）/ 端点小球（Segment）+ 元素色 MID
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> RingMeshComponent;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> EndSphereMeshA;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> EndSphereMeshB;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> BodyMID;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> RingMID;
 };

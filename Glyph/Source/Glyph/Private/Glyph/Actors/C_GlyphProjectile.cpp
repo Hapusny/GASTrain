@@ -3,12 +3,14 @@
 
 #include "Glyph/Actors/C_GlyphProjectile.h"
 #include "Glyph/Actors/C_GlyphDust.h"
+#include "Glyph/VFX/GreyVfx.h"
 #include "Character/C_BaseCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameplayEffect.h"
@@ -53,6 +55,16 @@ AC_GlyphProjectile::AC_GlyphProjectile()
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (BasicMaterial.Succeeded()) MeshComponent->SetMaterial(0, BasicMaterial.Object);
 
+	//灰盒美术（C++ 实现）：十字剑气副条（默认隐藏，命中判定为 Cross 时显示）
+	CrossMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>("CrossMesh");
+	CrossMeshComponent->SetupAttachment(MeshComponent);
+	CrossMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CrossMeshComponent->SetGenerateOverlapEvents(false);
+	CrossMeshComponent->SetCastShadow(false);
+	CrossMeshComponent->SetVisibility(false);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CrossCubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (CrossCubeMesh.Succeeded()) CrossMeshComponent->SetStaticMesh(CrossCubeMesh.Object);
+
 	SpawnActorType = EGlyphSpawnActorType::None;
 }
 
@@ -82,6 +94,7 @@ void AC_GlyphProjectile::InitProjectile(const FGlyphProjectileParams& InParams, 
 	{
 		MeshComponent->SetRelativeScale3D(FVector(FMath::Max(0.05f, Params.Size.X), FMath::Max(0.05f, Params.Size.Y), FMath::Max(0.05f, Params.Size.Z)));
 	}
+	ApplyDefaultVisual();
 
 	SetActorLocationAndRotation(Params.Origin, Direction.Rotation());
 
@@ -398,4 +411,88 @@ void AC_GlyphProjectile::Expire()
 	TFunction<void(FVector)> OnExpiredCallback = MoveTemp(Params.OnExpired);
 	if (OnExpiredCallback) OnExpiredCallback(GetActorLocation());
 	Destroy();
+}
+
+//---- 灰盒美术（C++ 实现）：默认外观与表现（替代 BP_GlyphProjectile_Grey） ----
+
+void AC_GlyphProjectile::ApplyDefaultVisual()
+{
+	if (!IsValid(MeshComponent)) return;
+
+	const UC_GlyphBase* G = Glyph.Get();
+	const FName GlyphID = IsValid(G) ? G->GetGlyphID() : NAME_None;
+
+	//外观推断（方案 §1.2）：回音（回旋 / 音波）= 扁平圆盘；十字 = 两片正交长条；剑气 / 飞镖 / 箭 = 细长条；其余 = 球
+	const bool bDisc = Params.Motion == EGlyphProjectileMotion::Boomerang || GlyphID == FName(TEXT("Echo"));
+	const bool bCross = !bDisc && Params.CollisionShape == EGlyphProjectileShape::Cross;
+	const bool bBar = !bDisc && !bCross && (GlyphID == FName(TEXT("FireScar")) || GlyphID == FName(TEXT("Zephyr")) || GlyphID == FName(TEXT("Gravel")));
+
+	const TWeakObjectPtr<UC_GlyphBase> GlyphWeak = Glyph;
+	const FLinearColor Color = GreyVfx::ResolveActorColor(Params.Attribute, GlyphWeak.Get());
+	const float SizeX = FMath::Max(0.05f, Params.Size.X);
+	const float SizeY = FMath::Max(0.05f, Params.Size.Y);
+	const float SizeZ = FMath::Max(0.05f, Params.Size.Z);
+
+	if (bDisc)
+	{
+		//扁平圆盘（Cylinder：直径 100、高 100）
+		if (UStaticMesh* CylinderMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")))
+		{
+			MeshComponent->SetStaticMesh(CylinderMesh);
+		}
+		MeshComponent->SetRelativeScale3D(FVector(1.0f * SizeX, 1.0f * SizeY, 0.08f * SizeZ));
+	}
+	else if (bCross)
+	{
+		//十字：主条沿飞行方向（Cube），副条挂在 Mesh 下旋转 90°，按父缩放分量互换补偿
+		if (UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
+		{
+			MeshComponent->SetStaticMesh(CubeMesh);
+		}
+		const float LengthScale = 2.6f * SizeX;
+		const float ThinScaleY = 0.28f * SizeY;
+		const float ThinScaleZ = 0.28f * SizeZ;
+		MeshComponent->SetRelativeScale3D(FVector(LengthScale, ThinScaleY, ThinScaleZ));
+		if (IsValid(CrossMeshComponent))
+		{
+			CrossMeshComponent->SetVisibility(true);
+			CrossMeshComponent->SetRelativeRotation(FRotator(0.f, 90.f, 0.f));
+			CrossMeshComponent->SetRelativeScale3D(FVector(LengthScale / ThinScaleY, ThinScaleY / LengthScale, 1.f));
+			CrossMID = GreyVfx::MakeGreyMID(CrossMeshComponent, EGreyMaterialKind::Opaque, Color, 1.f, 2.5f);
+		}
+	}
+	else if (bBar)
+	{
+		if (UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
+		{
+			MeshComponent->SetStaticMesh(CubeMesh);
+		}
+		MeshComponent->SetRelativeScale3D(FVector(2.4f * SizeX, 0.3f * SizeY, 0.3f * SizeZ));
+	}
+	else
+	{
+		//球（保持原有球网格，缩放 = Size）
+		MeshComponent->SetRelativeScale3D(FVector(SizeX, SizeY, SizeZ));
+	}
+
+	BodyMID = GreyVfx::MakeGreyMID(MeshComponent, EGreyMaterialKind::Opaque, Color, 1.f, 2.5f);
+}
+
+void AC_GlyphProjectile::BP_OnVisualEvent_Implementation(FName EventName)
+{
+	if (!GreyVfx::IsEnabled()) return;
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) return;
+
+	const TWeakObjectPtr<UC_GlyphBase> GlyphWeak = Glyph;
+	const FLinearColor Color = GreyVfx::ResolveActorColor(DamageAttribute, GlyphWeak.Get());
+	if (EventName == FName(TEXT("Hit")))
+	{
+		GreyVfx::SpawnHitSpark(World, GetActorLocation(), Color, 1.f);
+	}
+	else if (EventName == FName(TEXT("Expire")))
+	{
+		//消失 / 命中后销毁：可选小环
+		GreyVfx::SpawnBurst(World, GetActorLocation(), Color, 30.f, 0.3f, 0.2f);
+	}
 }

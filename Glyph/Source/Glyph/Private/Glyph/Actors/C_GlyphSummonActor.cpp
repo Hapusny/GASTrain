@@ -3,6 +3,7 @@
 
 #include "Glyph/Actors/C_GlyphSummonActor.h"
 #include "Glyph/Actors/C_GlyphProjectile.h"
+#include "Glyph/VFX/GreyVfx.h"
 #include "AbilitySystemComponent.h"
 #include "Ability/C_AttributeSet.h"
 #include "Ability/C_Tags.h"
@@ -12,6 +13,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameplayEffect.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GlyphLog.h"
@@ -35,6 +37,44 @@ AC_GlyphSummonActor::AC_GlyphSummonActor()
 	if (CubeMesh.Succeeded()) MeshComponent->SetStaticMesh(CubeMesh.Object);
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (BasicMaterial.Succeeded()) MeshComponent->SetMaterial(0, BasicMaterial.Object);
+
+	//灰盒美术（C++ 实现）：模式标记（Charge 前向锥 / Turret 顶部 1~3 球 / Taunt 脚下环）与血条（默认隐藏，按 SummonMode 显示）
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> MarkerSphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> MarkerConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> MarkerPlaneMesh(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	auto SetupMarker = [](UStaticMeshComponent* Marker, UStaticMesh* MarkerMesh)
+	{
+		Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Marker->SetGenerateOverlapEvents(false);
+		Marker->SetCastShadow(false);
+		Marker->SetVisibility(false);
+		if (IsValid(MarkerMesh)) Marker->SetStaticMesh(MarkerMesh);
+	};
+
+	ConeMarker = CreateDefaultSubobject<UStaticMeshComponent>("ConeMarker");
+	ConeMarker->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(ConeMarker, MarkerConeMesh.Succeeded() ? MarkerConeMesh.Object : nullptr);
+
+	ArmOrb0 = CreateDefaultSubobject<UStaticMeshComponent>("ArmOrb0");
+	ArmOrb0->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(ArmOrb0, MarkerSphereMesh.Succeeded() ? MarkerSphereMesh.Object : nullptr);
+	ArmOrb1 = CreateDefaultSubobject<UStaticMeshComponent>("ArmOrb1");
+	ArmOrb1->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(ArmOrb1, MarkerSphereMesh.Succeeded() ? MarkerSphereMesh.Object : nullptr);
+	ArmOrb2 = CreateDefaultSubobject<UStaticMeshComponent>("ArmOrb2");
+	ArmOrb2->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(ArmOrb2, MarkerSphereMesh.Succeeded() ? MarkerSphereMesh.Object : nullptr);
+
+	TauntRing = CreateDefaultSubobject<UStaticMeshComponent>("TauntRing");
+	TauntRing->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(TauntRing, MarkerPlaneMesh.Succeeded() ? MarkerPlaneMesh.Object : nullptr);
+
+	HealthBarBack = CreateDefaultSubobject<UStaticMeshComponent>("HealthBarBack");
+	HealthBarBack->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(HealthBarBack, CubeMesh.Succeeded() ? CubeMesh.Object : nullptr);
+	HealthBarFill = CreateDefaultSubobject<UStaticMeshComponent>("HealthBarFill");
+	HealthBarFill->SetupAttachment(GetCapsuleComponent());
+	SetupMarker(HealthBarFill, CubeMesh.Succeeded() ? CubeMesh.Object : nullptr);
 }
 
 UAbilitySystemComponent* AC_GlyphSummonActor::GetAbilitySystemComponent() const
@@ -69,6 +109,9 @@ void AC_GlyphSummonActor::InitSummon(const FGlyphSummonParams& InParams, UC_Glyp
 		Attributes->SetMaxHealth(MaxHealth);
 		Attributes->SetHealth(MaxHealth);
 	}
+
+	//灰盒美术（C++ 实现）：默认灰盒外观
+	ApplyDefaultVisual();
 }
 
 void AC_GlyphSummonActor::Tick(float DeltaSeconds)
@@ -77,6 +120,7 @@ void AC_GlyphSummonActor::Tick(float DeltaSeconds)
 	if (bFinished) return;
 
 	Age += DeltaSeconds;
+	UpdateVisual(DeltaSeconds);
 	switch (Params.Mode)
 	{
 	case EGlyphSummonMode::Charge: TickCharge(DeltaSeconds); break;
@@ -313,4 +357,153 @@ void AC_GlyphSummonActor::FinishSummon()
 	//灰盒美术（§8.1 D4）：消失表现钩子
 	BP_OnVisualEvent(FName(TEXT("Expire")));
 	Destroy();
+}
+
+//---- 灰盒美术（C++ 实现）：默认外观与表现（替代 BP_GlyphSummon_Grey） ----
+
+void AC_GlyphSummonActor::ApplyDefaultVisual()
+{
+	const FLinearColor Soil = GreyVfx::GetElementColor(EGlyphAttribute::Soil);
+	BodyMIDs.Reset();
+
+	auto ApplyBodyMID = [this, &Soil](UStaticMeshComponent* MeshComp, float EmissiveBoost)
+	{
+		if (!IsValid(MeshComp)) return;
+		if (UMaterialInstanceDynamic* MID = GreyVfx::MakeGreyMID(MeshComp, EGreyMaterialKind::Opaque, Soil, 1.f, EmissiveBoost))
+		{
+			BodyMIDs.Add(MID);
+		}
+	};
+
+	ApplyBodyMID(MeshComponent, 2.2f);
+
+	const float HalfHeight = IsValid(GetCapsuleComponent()) ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.f;
+
+	//模式标记：Charge = 前向锥；Turret = 顶部按手臂数显示 1~3 个小球；Taunt = 脚下环（Scale = 2×TauntRadius/100）
+	if (Params.Mode == EGlyphSummonMode::Charge)
+	{
+		if (IsValid(ConeMarker))
+		{
+			ConeMarker->SetVisibility(true);
+			//Cone 默认沿 +Z：Pitch -90 朝前（+X）
+			ConeMarker->SetRelativeLocation(FVector(55.f, 0.f, 0.f));
+			ConeMarker->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f));
+			ConeMarker->SetRelativeScale3D(FVector(0.35f));
+			ApplyBodyMID(ConeMarker, 2.2f);
+		}
+	}
+	else if (Params.Mode == EGlyphSummonMode::Turret)
+	{
+		UStaticMeshComponent* Orbs[3] = { ArmOrb0, ArmOrb1, ArmOrb2 };
+		const int32 Arms = FMath::Clamp(GetSummonArms(), 1, 3);
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			if (!IsValid(Orbs[Index]) || Index >= Arms) continue;
+			Orbs[Index]->SetVisibility(true);
+			Orbs[Index]->SetRelativeLocation(FVector(0.f, (Index - (Arms - 1) * 0.5f) * 24.f, 61.f));
+			Orbs[Index]->SetRelativeScale3D(FVector(0.3f));
+			ApplyBodyMID(Orbs[Index], 2.6f);
+		}
+	}
+	else if (Params.Mode == EGlyphSummonMode::Taunt)
+	{
+		if (IsValid(TauntRing))
+		{
+			const float RingScale = 2.f * FMath::Max(50.f, Params.TauntRadius) / 100.f;
+			TauntRing->SetVisibility(true);
+			TauntRing->SetRelativeLocation(FVector(0.f, 0.f, -HalfHeight + 5.f));
+			TauntRing->SetRelativeScale3D(FVector(RingScale, RingScale, 1.f));
+			GreyVfx::MakeRadialMID(TauntRing, Soil, 0.5f, 1.f, 0.94f, 1.f, 2.f);
+		}
+	}
+
+	//头顶血条：深色底板 + 随生命缩放的填充（沿角色前方为长轴，填充从左向右缩短）
+	if (IsValid(HealthBarBack))
+	{
+		HealthBarBack->SetVisibility(true);
+		HealthBarBack->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight + 30.f));
+		HealthBarBack->SetRelativeScale3D(FVector(0.9f, 0.12f, 0.04f));
+		GreyVfx::MakeGreyMID(HealthBarBack, EGreyMaterialKind::Opaque, FLinearColor(0.04f, 0.04f, 0.04f), 1.f, 0.2f);
+	}
+	if (IsValid(HealthBarFill))
+	{
+		HealthBarFill->SetVisibility(true);
+		HealthBarFill->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight + 31.f));
+		HealthBarFill->SetRelativeScale3D(FVector(0.86f, 0.08f, 0.05f));
+		FillMID = GreyVfx::MakeGreyMID(HealthBarFill, EGreyMaterialKind::Opaque, FLinearColor(0.2f, 0.9f, 0.25f), 1.f, 1.5f);
+	}
+	bHealthBarVisible = true;
+}
+
+void AC_GlyphSummonActor::UpdateVisual(float DeltaSeconds)
+{
+	if (BodyMIDs.Num() == 0) return;
+
+	const FLinearColor Soil = GreyVfx::GetElementColor(EGlyphAttribute::Soil);
+
+	//受击闪白计时
+	if (HitFlashTime > 0.f) HitFlashTime = FMath::Max(0.f, HitFlashTime - DeltaSeconds);
+
+	//血条 + 受击检测（血量下降 → 0.12s 闪白）
+	if (const UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet()))
+	{
+		const float MaxHealth = FMath::Max(1.f, Attributes->GetMaxHealth());
+		const float Health = Attributes->GetHealth();
+		if (LastHealth < 0.f) LastHealth = Health;
+		if (Health < LastHealth - KINDA_SMALL_NUMBER) HitFlashTime = 0.12f;
+		LastHealth = Health;
+
+		const float Fraction = FMath::Clamp(Health / MaxHealth, 0.f, 1.f);
+		if (IsValid(HealthBarFill))
+		{
+			const float HalfHeight = IsValid(GetCapsuleComponent()) ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.f;
+			HealthBarFill->SetRelativeScale3D(FVector(FMath::Max(0.001f, 0.86f * Fraction), 0.08f, 0.05f));
+			HealthBarFill->SetRelativeLocation(FVector(-43.f + 43.f * Fraction, 0.f, HalfHeight + 31.f));
+		}
+		if (IsValid(FillMID))
+		{
+			//绿→红
+			FillMID->SetVectorParameterValue(TEXT("Color"),
+				FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.15f, 0.1f), FLinearColor(0.2f, 0.9f, 0.25f), Fraction));
+		}
+	}
+
+	const bool bFlash = HitFlashTime > 0.f;
+	if (bFlash != bHitFlashActive)
+	{
+		bHitFlashActive = bFlash;
+		const FLinearColor Color = bFlash ? FLinearColor(1.f, 1.f, 1.f) : Soil;
+		const float EmissiveBoost = bFlash ? 6.f : 2.2f;
+		for (UMaterialInstanceDynamic* MID : BodyMIDs)
+		{
+			if (!IsValid(MID)) continue;
+			MID->SetVectorParameterValue(TEXT("Color"), Color);
+			MID->SetScalarParameterValue(TEXT("EmissiveBoost"), EmissiveBoost);
+		}
+	}
+}
+
+void AC_GlyphSummonActor::BP_OnVisualEvent_Implementation(FName EventName)
+{
+	if (!GreyVfx::IsEnabled()) return;
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) return;
+
+	const FLinearColor Soil = GreyVfx::GetElementColor(EGlyphAttribute::Soil);
+	if (EventName == FName(TEXT("Fire")))
+	{
+		//齐射：顶部 HitSpark
+		GreyVfx::SpawnHitSpark(World, GetActorLocation() + FVector(0.f, 0.f, 70.f), Soil, 1.f);
+	}
+	else if (EventName == FName(TEXT("Hit")))
+	{
+		//冲撞命中：小 Burst
+		GreyVfx::SpawnBurst(World, GreyVfx::GetGroundPoint(this), Soil, 120.f, 0.5f, 0.3f);
+	}
+	else if (EventName == FName(TEXT("Explode")))
+	{
+		//被毁爆炸：Burst 200 + HitSpark
+		GreyVfx::SpawnBurst(World, GreyVfx::GetGroundPoint(this), Soil, 200.f, 0.6f, 0.35f);
+		GreyVfx::SpawnHitSpark(World, GetActorLocation(), Soil, 1.5f);
+	}
 }

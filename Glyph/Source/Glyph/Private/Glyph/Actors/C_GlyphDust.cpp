@@ -2,6 +2,7 @@
 
 
 #include "Glyph/Actors/C_GlyphDust.h"
+#include "Glyph/VFX/GreyVfx.h"
 #include "Character/C_BaseCharacter.h"
 #include "AbilitySystemComponent.h"
 #include "Ability/C_Tags.h"
@@ -12,6 +13,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameplayEffect.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GlyphLog.h"
@@ -42,6 +44,15 @@ AC_GlyphDust::AC_GlyphDust()
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (BasicMaterial.Succeeded()) MeshComponent->SetMaterial(0, BasicMaterial.Object);
 
+	//灰盒美术（C++ 实现）：中心自发光核（挂在外壳球下，0.35 倍直径）
+	CoreMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>("CoreMesh");
+	CoreMeshComponent->SetupAttachment(MeshComponent);
+	CoreMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CoreMeshComponent->SetGenerateOverlapEvents(false);
+	CoreMeshComponent->SetCastShadow(false);
+	CoreMeshComponent->SetRelativeScale3D(FVector(0.35f));
+	if (SphereMesh.Succeeded()) CoreMeshComponent->SetStaticMesh(SphereMesh.Object);
+
 	SpawnActorType = EGlyphSpawnActorType::None;
 }
 
@@ -69,6 +80,7 @@ void AC_GlyphDust::InitDust(const FGlyphDustParams& InParams, UC_GlyphBase* InOw
 	{
 		MeshComponent->SetRelativeScale3D(FVector(FMath::Max(0.05f, Radius / 50.f)));
 	}
+	ApplyDefaultVisual();
 	SetActorLocation(Params.Location);
 }
 
@@ -78,6 +90,11 @@ void AC_GlyphDust::Tick(float DeltaSeconds)
 	if (bTriggered) return;
 
 	Age += DeltaSeconds;
+	//灰盒美术（C++ 实现）：外壳呼吸 ~1s（透明度 0.2↔0.4）
+	if (IsValid(BodyMID))
+	{
+		BodyMID->SetScalarParameterValue(TEXT("Opacity"), 0.30f + 0.10f * FMath::Sin(Age * 2.f * PI));
+	}
 	if (Age >= Params.Duration)
 	{
 		TriggerSmallExplosion();
@@ -196,4 +213,46 @@ void AC_GlyphDust::ApplyFallbackDamage(AC_BaseCharacter* Hostile, float InDamage
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Damage, FMath::Max(0.f, InDamage));
 	SpecHandle.Data->AddDynamicAssetTag(CTags::Datas::Elements::Fire);
 	ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+}
+
+//---- 灰盒美术（C++ 实现）：默认外观与表现（替代 BP_GlyphDust_Grey） ----
+
+void AC_GlyphDust::ApplyDefaultVisual()
+{
+	if (!IsValid(MeshComponent)) return;
+
+	const FLinearColor FireColor = GreyVfx::GetElementColor(EGlyphAttribute::Fire);
+	BodyMID = GreyVfx::MakeGreyMID(MeshComponent, EGreyMaterialKind::Unlit, FireColor, 0.30f, 1.8f);
+	if (IsValid(CoreMeshComponent))
+	{
+		//中心亮核：不透明、高自发光
+		CoreMID = GreyVfx::MakeGreyMID(CoreMeshComponent, EGreyMaterialKind::Opaque, FireColor, 1.f, 4.f);
+	}
+}
+
+void AC_GlyphDust::BP_OnVisualEvent_Implementation(FName EventName)
+{
+	if (!GreyVfx::IsEnabled()) return;
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) return;
+
+	const FLinearColor FireColor = GreyVfx::GetElementColor(EGlyphAttribute::Fire);
+	FVector BurstCenter = GetActorLocation();
+	if (const AC_BaseCharacter* Caster = OwnerCharacter.Get())
+	{
+		//贴地环放在施法者脚下
+		BurstCenter.Z = GreyVfx::GetFootZ(Caster) + 10.f;
+	}
+
+	if (EventName == FName(TEXT("Explode")))
+	{
+		//大爆炸：Burst（半径 = 粉尘半径）+ HitSpark
+		GreyVfx::SpawnBurst(World, BurstCenter, FireColor, FMath::Max(30.f, GetDustRadius()), 0.6f, 0.3f);
+		GreyVfx::SpawnHitSpark(World, GetActorLocation(), FireColor, 1.5f);
+	}
+	else if (EventName == FName(TEXT("SmallExplode")))
+	{
+		//自然消失小爆炸：同 Burst、低不透明度
+		GreyVfx::SpawnBurst(World, BurstCenter, FireColor, FMath::Max(30.f, GetDustRadius() * 0.8f), 0.25f, 0.3f);
+	}
 }

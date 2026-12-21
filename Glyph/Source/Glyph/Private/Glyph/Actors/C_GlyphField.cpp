@@ -3,11 +3,13 @@
 
 #include "Glyph/Actors/C_GlyphField.h"
 #include "Glyph/Actors/C_GlyphDust.h"
+#include "Glyph/VFX/GreyVfx.h"
 #include "Character/C_BaseCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameplayEffect.h"
@@ -27,6 +29,32 @@ AC_GlyphField::AC_GlyphField()
 	if (SphereMesh.Succeeded()) MeshComponent->SetStaticMesh(SphereMesh.Object);
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (BasicMaterial.Succeeded()) MeshComponent->SetMaterial(0, BasicMaterial.Object);
+
+	//灰盒美术（C++ 实现）：球形场的地面环 + 线段场的端点小球（默认隐藏，按 Shape 显示）
+	RingMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>("RingMesh");
+	RingMeshComponent->SetupAttachment(MeshComponent);
+	RingMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RingMeshComponent->SetGenerateOverlapEvents(false);
+	RingMeshComponent->SetCastShadow(false);
+	RingMeshComponent->SetVisibility(false);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> RingPlaneMesh(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	if (RingPlaneMesh.Succeeded()) RingMeshComponent->SetStaticMesh(RingPlaneMesh.Object);
+
+	EndSphereMeshA = CreateDefaultSubobject<UStaticMeshComponent>("EndSphereA");
+	EndSphereMeshA->SetupAttachment(MeshComponent);
+	EndSphereMeshA->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	EndSphereMeshA->SetGenerateOverlapEvents(false);
+	EndSphereMeshA->SetCastShadow(false);
+	EndSphereMeshA->SetVisibility(false);
+	if (SphereMesh.Succeeded()) EndSphereMeshA->SetStaticMesh(SphereMesh.Object);
+
+	EndSphereMeshB = CreateDefaultSubobject<UStaticMeshComponent>("EndSphereB");
+	EndSphereMeshB->SetupAttachment(MeshComponent);
+	EndSphereMeshB->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	EndSphereMeshB->SetGenerateOverlapEvents(false);
+	EndSphereMeshB->SetCastShadow(false);
+	EndSphereMeshB->SetVisibility(false);
+	if (SphereMesh.Succeeded()) EndSphereMeshB->SetStaticMesh(SphereMesh.Object);
 
 	SpawnActorType = EGlyphSpawnActorType::None;
 }
@@ -70,6 +98,9 @@ void AC_GlyphField::InitField(const FGlyphFieldParams& InParams, UC_GlyphBase* I
 		const float UniformScale = FMath::Max(0.05f, Params.Radius / 50.f);
 		MeshComponent->SetRelativeScale3D(FVector(UniformScale));
 	}
+
+	//灰盒美术（C++ 实现）：默认灰盒外观（在网格 / 缩放确定之后）
+	ApplyDefaultVisual();
 
 	//灰盒美术（§8.1 D4）：生成表现钩子
 	BP_OnVisualEvent(FName(TEXT("Begin")));
@@ -130,6 +161,12 @@ void AC_GlyphField::Tick(float DeltaSeconds)
 
 	Age += DeltaSeconds;
 	UC_GlyphBase* G = Glyph.Get();
+
+	//灰盒美术（C++ 实现）：球形场透明度缓慢呼吸 0.25↔0.35（周期 2s）
+	if (Shape == EGlyphFieldShape::Sphere && IsValid(BodyMID))
+	{
+		BodyMID->SetScalarParameterValue(TEXT("Opacity"), 0.30f + 0.05f * FMath::Sin(Age * PI));
+	}
 
 	//牵引：每帧朝圆心拉（仅球形场）
 	if (Params.PullSpeed > 0.f && Params.Shape == EGlyphFieldShape::Sphere && IsValid(G))
@@ -255,4 +292,76 @@ void AC_GlyphField::FinishField()
 	//灰盒美术（§8.1 D4）：消失表现钩子
 	BP_OnVisualEvent(FName(TEXT("Expire")));
 	Destroy();
+}
+
+//---- 灰盒美术（C++ 实现）：默认外观与表现（替代 BP_GlyphField_Grey） ----
+
+void AC_GlyphField::ApplyDefaultVisual()
+{
+	if (!IsValid(MeshComponent)) return;
+
+	const TWeakObjectPtr<UC_GlyphBase> GlyphWeak = Glyph;
+	const FLinearColor Color = GreyVfx::ResolveActorColor(Params.Attribute, GlyphWeak.Get());
+
+	if (Params.Shape == EGlyphFieldShape::Segment)
+	{
+		//沿路径的半透明长条（Cube）+ 端点小球
+		BodyMID = GreyVfx::MakeGreyMID(MeshComponent, EGreyMaterialKind::Unlit, Color, 0.32f, 1.8f);
+
+		const FVector ParentScale = MeshComponent->GetRelativeScale3D();
+		if (IsValid(EndSphereMeshA) && IsValid(EndSphereMeshB)
+			&& ParentScale.X > KINDA_SMALL_NUMBER && ParentScale.Y > KINDA_SMALL_NUMBER && ParentScale.Z > KINDA_SMALL_NUMBER)
+		{
+			//子球相对缩放 = 期望世界缩放 / 父缩放（按分量）；父 Cube 局部 ±50（cm 局部单位）= 线段两端
+			const float WorldScale = 0.4f;
+			const FVector ChildScale(WorldScale / ParentScale.X, WorldScale / ParentScale.Y, WorldScale / ParentScale.Z);
+			EndSphereMeshA->SetVisibility(true);
+			EndSphereMeshB->SetVisibility(true);
+			EndSphereMeshA->SetRelativeLocation(FVector(50.f, 0.f, 0.f));
+			EndSphereMeshB->SetRelativeLocation(FVector(-50.f, 0.f, 0.f));
+			EndSphereMeshA->SetRelativeScale3D(ChildScale);
+			EndSphereMeshB->SetRelativeScale3D(ChildScale);
+			GreyVfx::MakeGreyMID(EndSphereMeshA, EGreyMaterialKind::Unlit, Color, 0.5f, 2.f);
+			GreyVfx::MakeGreyMID(EndSphereMeshB, EGreyMaterialKind::Unlit, Color, 0.5f, 2.f);
+		}
+	}
+	else
+	{
+		//半透明球 + 贴地细环（环挂在球网格下，相对缩放 1 = 与球同半径；相对 Z=-49（球局部半径 50）落在球底）
+		BodyMID = GreyVfx::MakeGreyMID(MeshComponent, EGreyMaterialKind::Unlit, Color, 0.30f, 1.6f);
+		if (IsValid(RingMeshComponent))
+		{
+			RingMeshComponent->SetVisibility(true);
+			RingMeshComponent->SetRelativeLocation(FVector(0.f, 0.f, -49.f));
+			RingMeshComponent->SetRelativeScale3D(FVector::OneVector);
+			RingMID = GreyVfx::MakeRadialMID(RingMeshComponent, Color, 0.45f, 1.f, 0.9f, 1.f, 2.f);
+		}
+	}
+}
+
+void AC_GlyphField::BP_OnVisualEvent_Implementation(FName EventName)
+{
+	if (!GreyVfx::IsEnabled()) return;
+	if (EventName != FName(TEXT("Explode"))) return;
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World)) return;
+
+	const UC_GlyphBase* G = Glyph.Get();
+	const TWeakObjectPtr<UC_GlyphBase> GlyphWeak = Glyph;
+	const FLinearColor Color = GreyVfx::ResolveActorColor(Params.Attribute, GlyphWeak.Get());
+
+	//结束爆散：贴地环半径 = GetFieldRadius()
+	FVector Center = Params.Shape == EGlyphFieldShape::Segment
+		? (Params.SegmentStart + Params.SegmentEnd) * 0.5f
+		: Params.Location;
+	if (const AActor* Caster = (IsValid(G) ? G->GetAvatar() : nullptr))
+	{
+		Center.Z = GreyVfx::GetFootZ(Caster) + 10.f;
+	}
+	else
+	{
+		Center.Z -= 80.f;
+	}
+	GreyVfx::SpawnBurst(World, Center, Color, FMath::Max(50.f, GetFieldRadius()), 0.55f, 0.3f);
 }

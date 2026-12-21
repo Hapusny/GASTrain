@@ -5,6 +5,7 @@
 #include "Player/C_PlayerState.h"
 #include "UI/C_UIComponent.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Glyph/VFX/C_GreyVfxComponent.h"
 #include "Map/C_GameMode.h"
 #include "Map/C_GameState.h"
 #include "GlyphLog.h"
@@ -51,6 +52,9 @@ AC_PlayerCharacter::AC_PlayerCharacter()
 	GlyphInventoryComponent = CreateDefaultSubobject<UC_GlyphInventoryComponent>("GlyphInventoryComponent");
 
 	UIComponent = CreateDefaultSubobject<UC_UIComponent>("UIComponent");
+
+	//灰盒美术（C++ 实现）：蓄力 Halo / 连烽层数驱动（每帧读 GIC，无需 BP 驱动器）
+	GreyVfxComponent = CreateDefaultSubobject<UC_GreyVfxComponent>("GreyVfxComponent");
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>("CameraBoom");
 	CameraBoom->SetupAttachment(GetRootComponent());

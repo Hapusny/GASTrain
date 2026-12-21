@@ -366,6 +366,7 @@ class AC_GlyphProjectile;
 class AC_GlyphField;
 class AC_GlyphDust;
 class AC_GlyphSummonActor;
+class AC_GreyFxActor;
 struct FGlyphProjectileParams;
 struct FGlyphFieldParams;
 struct FGlyphDustParams;
@@ -694,14 +695,23 @@ public:
 	//时间轴事件处理（纯 C++ 虚函数，子类重写）
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event);
 
-	//BP 表现钩子（刀光 / 音效），默认空实现，不承载逻辑
+	//表现钩子（刀光 / 音效），不承载逻辑
 	//灰盒美术（§8.1 D8）：StartTimeline 自动发 "Begin"、CleanupExecution 自动发 "End"；时间轴内名为 Begin 的事件不重复通知
-	UFUNCTION(BlueprintImplementableEvent, Category = "C|Glyph|Timeline")
+	//灰盒美术（C++ 实现）：默认实现路由到 GreyVfx::HandleGlyphVisualEvent（Glyph/VFX/GreyVfx.h）；BP 子类仍可覆盖
+	UFUNCTION(BlueprintNativeEvent, Category = "C|Glyph|Timeline")
 	void OnTimelineNotify(FName EventName);
 
-	//灰盒美术（§8.1）：命中回执（BP 子类在 HitLocation 播 HitSpark）；ApplyDamageToTarget 命中角色后调用，粉尘分支不调用
-	UFUNCTION(BlueprintImplementableEvent, Category = "C|Glyph|Timeline")
+	//灰盒美术（§8.1）：命中回执；ApplyDamageToTarget 命中角色后调用，粉尘分支不调用
+	//灰盒美术（C++ 实现）：默认实现在 HitLocation 播 C++ HitSpark；BP 子类仍可覆盖
+	UFUNCTION(BlueprintNativeEvent, Category = "C|Glyph|Timeline")
 	void OnDamageDealtNotify(AActor* Target, FVector HitLocation, float Damage);
+
+	//灰盒美术（C++ 实现）：当前执行中的 Halo / 临时盾罩（Begin 生成、End 销毁；见 Glyph/VFX/GreyVfx.h）
+	UPROPERTY(Transient)
+	TObjectPtr<AC_GreyFxActor> GreyVfxHalo;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AC_GreyFxActor> GreyVfxShield;
 
 	UFUNCTION(BlueprintCallable, Category = "C|Glyph")
 	void EndAction();

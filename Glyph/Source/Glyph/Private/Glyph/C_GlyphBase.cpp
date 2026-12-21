@@ -10,6 +10,8 @@
 #include "Glyph/Actors/C_GlyphField.h"
 #include "Glyph/Actors/C_GlyphDust.h"
 #include "Glyph/Actors/C_GlyphSummonActor.h"
+#include "Glyph/VFX/GreyVfx.h"
+#include "Glyph/VFX/C_GreyFxActor.h"
 #include "EngineUtils.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Character/C_BaseCharacter.h"
@@ -1952,6 +1954,24 @@ TArray<AActor*> UC_GlyphBase::HitCheckForwardLine(const FGlyphConfigurationConte
     AActor* Avatar = GetAvatar();
     const float Length = FMath::Max(0.f, Config.CollisionSize.X);
     return LineCollisionHitCheckEx(Avatar, Length, Config.HitBoxForwardOffset, Config.HitBoxElevationOffset, false, true, Config.bIgnoreObstacle, bIncludeDust);
+}
+
+//---- 灰盒美术（C++ 实现）：BP 表现钩子的默认实现 ----
+
+void UC_GlyphBase::OnTimelineNotify_Implementation(FName EventName)
+{
+    //时间轴事件（含 Begin / End / 手动通知）→ C++ 灰盒表现路由（《刻印灰盒美术方案》§8.7）
+    GreyVfx::HandleGlyphVisualEvent(this, EventName);
+}
+
+void UC_GlyphBase::OnDamageDealtNotify_Implementation(AActor* Target, FVector HitLocation, float Damage)
+{
+    //所有刻印命中统一的 HitSpark（近战 / 投射物 / 场 / 粉尘命中都会走 ApplyDamageToTarget）
+    if (!GreyVfx::IsEnabled()) return;
+    if (UWorld* World = GetWorld())
+    {
+        GreyVfx::SpawnHitSpark(World, HitLocation, GreyVfx::GetGlyphColor(this));
+    }
 }
 
 

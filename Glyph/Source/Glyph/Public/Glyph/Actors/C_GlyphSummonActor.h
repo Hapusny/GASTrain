@@ -9,6 +9,7 @@
 
 class UAbilitySystemComponent;
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
 //召唤模式（陶俑）
 UENUM(BlueprintType)
@@ -81,10 +82,15 @@ public:
 	float GetSummonMaxHealth() const { return Params.MaxHealth; }
 
 	//灰盒美术（§8.1 D4）：生成物瞬时表现钩子（"Fire" 齐射 / "Hit" 冲撞命中 / "Explode" 被毁爆炸 / "Expire" 消失）
-	UFUNCTION(BlueprintImplementableEvent, Category = "C|Summon")
+	//灰盒美术（C++ 实现）：默认实现播 C++ 表现，BP 子类仍可覆盖
+	UFUNCTION(BlueprintNativeEvent, Category = "C|Summon")
 	void BP_OnVisualEvent(FName EventName);
 
 private:
+	//灰盒美术（C++ 实现）：默认灰盒外观（土色方块 + 模式标记 + 血条 + 受击闪白）
+	void ApplyDefaultVisual();
+	void UpdateVisual(float DeltaSeconds);
+
 	void TickCharge(float DeltaSeconds);
 	void TickTurret(float DeltaSeconds);
 	void TickTaunt(float DeltaSeconds);
@@ -113,4 +119,37 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UStaticMeshComponent> MeshComponent;
+
+	//灰盒美术（C++ 实现）：模式标记（Charge 前向锥 / Turret 顶部 1~3 球 / Taunt 脚下环）+ 血条
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> ConeMarker;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> ArmOrb0;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> ArmOrb1;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> ArmOrb2;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> TauntRing;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> HealthBarBack;
+
+	UPROPERTY()
+	TObjectPtr<UStaticMeshComponent> HealthBarFill;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMIDs;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> FillMID;
+
+	float LastHealth = -1.f;
+	float HitFlashTime = 0.f;
+	bool bHitFlashActive = false;
+	bool bHealthBarVisible = false;
 };
