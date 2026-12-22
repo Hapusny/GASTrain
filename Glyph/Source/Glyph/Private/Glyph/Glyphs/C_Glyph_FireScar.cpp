@@ -53,6 +53,7 @@ UC_Glyph_FireScar::UC_Glyph_FireScar()
 	const FVector SkillSize(300.f, 150.f, 150.f);
 	const FVector MoveSize(300.f, 120.f, 120.f);
 	const FVector SwordQiSize(0.8f, 0.8f, 0.8f);
+	const FVector CrossSwordQiSize(0.35f, 0.35f, 0.35f);   //L2 十字剑气再收窄（0.8 → 0.5 → 0.35）
 
 	LevelConfigurations.SetNum(3);
 
@@ -68,7 +69,7 @@ UC_Glyph_FireScar::UC_Glyph_FireScar()
 	//L2：2 连 ×6；劈砍 12 + 十字剑气 12（cd 8）；突刺 3m / 12（cd 6）
 	LevelConfigurations[1].Attack = MakeCtx(6.f, AttackSize);
 	LevelConfigurations[1].Skill = MakeCtx(12.f, SkillSize, 8.f);
-	LevelConfigurations[1].Skill.SpawnActorContext = MakeQiSpawn(12.f, SwordQiSize);
+	LevelConfigurations[1].Skill.SpawnActorContext = MakeQiSpawn(12.f, CrossSwordQiSize);
 	LevelConfigurations[1].Move = MakeCtx(12.f, MoveSize, 6.f, 300.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.25f, TEXT("Hit")), MakeTimelineEvent(0.75f, TEXT("Hit")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.2f, TEXT("Strike")) });

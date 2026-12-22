@@ -66,31 +66,31 @@ UC_Glyph_Dewdrop::UC_Glyph_Dewdrop()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：蓄力 1.2s（10→20）；环绕 1 颗 ×10 / 2s（cd 5）；隐身 2s（cd 6）
+	//L1：蓄力 1.2s（10→20）；环绕 1 颗 ×10 / 4s（cd 5）；隐身 2s（cd 6）
 	LevelConfigurations[0].Attack = MakeAttack(10.f, 1.2f);
-	LevelConfigurations[0].Skill = MakeOrbitSkill(5.f, 10.f, 2.f);
+	LevelConfigurations[0].Skill = MakeOrbitSkill(5.f, 10.f, 4.f);
 	LevelConfigurations[0].Move = MakeStealth(6.f, 2.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Stealth")) });
 
-	//L2：蓄力 0.9s（12→24）；环绕 2 颗 ×6 / 2.5s（cd 7）；隐身 2.5s（cd 6）
+	//L2：蓄力 0.9s（12→24）；环绕 2 颗 ×6 / 5s（cd 7）；隐身 2.5s（cd 6）
 	LevelConfigurations[1].Attack = MakeAttack(12.f, 0.9f);
-	LevelConfigurations[1].Skill = MakeOrbitSkill(7.f, 6.f, 2.5f);
+	LevelConfigurations[1].Skill = MakeOrbitSkill(7.f, 6.f, 5.f);
 	LevelConfigurations[1].Move = MakeStealth(6.f, 2.5f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Stealth")) });
 
-	//L3：蓄力 0.6s（15→30）；环绕 3 颗 ×5 / 3s + 连段合体（cd 9）；隐身 3s（cd 8）
+	//L3：蓄力 0.6s（15→30）；环绕 3 颗 ×5 / 6s + 连段合体（cd 9）；隐身 3s（cd 8）
 	LevelConfigurations[2].Attack = MakeAttack(15.f, 0.6f);
-	LevelConfigurations[2].Skill = MakeOrbitSkill(9.f, 5.f, 3.f);
+	LevelConfigurations[2].Skill = MakeOrbitSkill(9.f, 5.f, 6.f);
 	LevelConfigurations[2].Move = MakeStealth(8.f, 3.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
-	LevelConfigurations[2].SkillTimeline = MakeTimeline(3.f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
+	LevelConfigurations[2].SkillTimeline = MakeTimeline(6.f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Stealth")) });
-	//L3 技能连段窗口（§3.4.1 / §8-8）：Spawn@0.1 后 3s 内可再按技能 → 合体
-	LevelConfigurations[2].SkillComboWindows = { 3.f };
+	//L3 技能连段窗口（§3.4.1 / §8-8）：Spawn@0.1 后 6s 内（与环绕持续一致）可再按技能 → 合体
+	LevelConfigurations[2].SkillComboWindows = { 6.f };
 
 	//L1 镜像
 	AttackConfiguration = LevelConfigurations[0].Attack;
@@ -110,7 +110,7 @@ FGlyphConfigurationContext UC_Glyph_Dewdrop::PreProcessContext_Implementation(EG
 	//变位：为本位追加蓄力段（按变位刻印自身等级，§5.3.3 / §8-9）
 	// L1：1 段 DamageRate 1.5（+50%）
 	// L2：1 段 DamageRate 1.6（+60%）+ 范围扩大（CollisionSizeRate / SpawnActorSizeRate = 1.25）
-	// L3：2 段 —— 第一段为蓄力段（无增益），第二段 DamageRate 1.75（合计 +75%）+ 蓄满击退 300
+	// L3：2 段 —— 第一段 DamageRate 1.25 + 体积 ×1.2，第二段 DamageRate 1.4（1.25 × 1.4 = 1.75 合计 +75%）+ 体积 ×1.25（合计 ×1.5）+ 蓄满击退 300
 	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
 	if (LevelIndex == 0)
 	{
@@ -132,11 +132,14 @@ FGlyphConfigurationContext UC_Glyph_Dewdrop::PreProcessContext_Implementation(EG
 	{
 		FGlyphChargeContext Stage1;
 		Stage1.ChargeTime = VariantStageChargeTime;
+		Stage1.DamageRate = 1.25f;
+		Stage1.SpawnActorSizeRate = 1.2f;
 		Context.ChargeContexts.Add(Stage1);
 
 		FGlyphChargeContext Stage2;
 		Stage2.ChargeTime = VariantStageChargeTime;
-		Stage2.DamageRate = 1.75f;
+		Stage2.DamageRate = 1.4f;
+		Stage2.SpawnActorSizeRate = 1.25f;
 		Stage2.KnockbackDistance = 300.f;
 		Context.ChargeContexts.Add(Stage2);
 	}

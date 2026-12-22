@@ -52,30 +52,37 @@ UC_Glyph_Rift::UC_Glyph_Rift()
 	const FVector ThrustSize(300.f, 120.f, 120.f);
 	const FVector SweepSize(300.f, 240.f, 150.f);
 
+	//技能分段（连段）：时间轴只驱动第一段（Stage@0.05 后开窗口）；之后每段由技能键在窗口内推进（2 个窗口对应第 2/3 段）
+	//时间轴 Duration = 两个窗口 + 余量：窗口到期（FinishCombo + EndAction）会先于时间轴结束能力
+	const FGlyphTimeline SkillFirstStageTimeline = MakeTimeline(SkillComboWindow * 2.f + 0.1f, { MakeTimelineEvent(0.05f, TEXT("Stage")) });
+
 	LevelConfigurations.SetNum(3);
 
-	//L1：突刺 10；3 段 ×8（间隔 0.33s，每段前进 2m，cd 6）；瞬身 2m（cd 5）
+	//L1：突刺 10；3 段 ×8（每段前进 2m，段间窗口 0.5s，cd 6）；瞬身 2m（cd 5）
 	LevelConfigurations[0].Attack = MakeAttack(10.f, ThrustSize);
 	LevelConfigurations[0].Skill = MakeSkill(6.f, 8.f, 200.f);
 	LevelConfigurations[0].Move = MakeMove(5.f, 200.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.3f, TEXT("Hit")) });
-	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.99f, { MakeTimelineEvent(0.05f, TEXT("Stage"), 0.33f, 3) });
+	LevelConfigurations[0].SkillTimeline = SkillFirstStageTimeline;
+	LevelConfigurations[0].SkillComboWindows = { SkillComboWindow, SkillComboWindow };
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.2f, { MakeTimelineEvent(0.05f, TEXT("Blink")) });
 
-	//L2：2 连 ×6；3 段 ×10（间隔 0.25s，每段前进 3m，cd 8）；瞬身 3m（cd 5）
+	//L2：2 连 ×6；3 段 ×10（每段前进 3m，段间窗口 0.5s，cd 8）；瞬身 3m（cd 5）
 	LevelConfigurations[1].Attack = MakeAttack(6.f, ThrustSize);
 	LevelConfigurations[1].Skill = MakeSkill(8.f, 10.f, 300.f);
 	LevelConfigurations[1].Move = MakeMove(5.f, 300.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.2f, TEXT("Hit")), MakeTimelineEvent(0.5f, TEXT("Hit")) });
-	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.75f, { MakeTimelineEvent(0.05f, TEXT("Stage"), 0.25f, 3) });
+	LevelConfigurations[1].SkillTimeline = SkillFirstStageTimeline;
+	LevelConfigurations[1].SkillComboWindows = { SkillComboWindow, SkillComboWindow };
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.2f, { MakeTimelineEvent(0.05f, TEXT("Blink")) });
 
-	//L3：横扫 15；3 段 ×12（间隔 0.2s，每段前进 4m，cd 10，每段后 0.4s 强普窗口）；瞬身 4m（cd 7）
+	//L3：横扫 15；3 段 ×12（每段前进 4m，段间窗口 0.5s，cd 10，每段后 0.4s 强普窗口）；瞬身 4m（cd 7）
 	LevelConfigurations[2].Attack = MakeAttack(15.f, SweepSize);
 	LevelConfigurations[2].Skill = MakeSkill(10.f, 12.f, 400.f);
 	LevelConfigurations[2].Move = MakeMove(7.f, 400.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.5f, TEXT("Hit")) });
-	LevelConfigurations[2].SkillTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.05f, TEXT("Stage"), 0.2f, 3) });
+	LevelConfigurations[2].SkillTimeline = SkillFirstStageTimeline;
+	LevelConfigurations[2].SkillComboWindows = { SkillComboWindow, SkillComboWindow };
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.2f, { MakeTimelineEvent(0.05f, TEXT("Blink")) });
 
 	//L1 镜像
@@ -108,7 +115,9 @@ void UC_Glyph_Rift::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 	}
 	else if (Event.EventName == FName(TEXT("Stage")))
 	{
+		//第一段：命中 + 前进，然后开连段窗口（窗口内再按技能 → 第 2 段；超时结束并结算冷却）
 		DoSkillStage();
+		OpenComboWindow(0);
 	}
 	else if (Event.EventName == FName(TEXT("Blink")))
 	{
@@ -171,8 +180,25 @@ void UC_Glyph_Rift::DoStrongAttack()
 	ApplyDamageToTargets(Targets, StrongDamage, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
 }
 
+void UC_Glyph_Rift::ExecuteComboStage(int32 StageIndex)
+{
+	//连段后续段（StageIndex = 1 / 2）：与第一段相同的命中 + 前进 + L3 强普窗口
+	if (StageIndex < 1 || StageIndex > 2) return;
+	DoSkillStage();
+	//后续段不在时间轴上，手动补「Stage」表现通知（与第一段相同的线段 / L3 环特效）
+	OnTimelineNotify(FName(TEXT("Stage")));
+	if (StageIndex >= 2)
+	{
+		//最后一段：收尾后结束能力（冷却由连段框架在段执行后立即结算）
+		EndActionAfter(SkillComboRecover);
+	}
+}
+
 void UC_Glyph_Rift::DoBlink()
 {
+	//位移特效：起始点短暂小圈（传送前通知，取传送前位置；不再播轨迹线）
+	OnTimelineNotify(FName(TEXT("BlinkStart")));
+
 	//瞬身（Blink 立即位移，距离 = MoveFactor 2/3/4m）
 	FGlyphMoveRequest Move;
 	Move.Direction = GetOwnerForward();

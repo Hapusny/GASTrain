@@ -4,6 +4,7 @@
 #include "Glyph/Glyphs/C_Glyph_Zephyr.h"
 #include "Glyph/Actors/C_GlyphProjectile.h"
 #include "Glyph/Actors/C_GlyphField.h"
+#include "Character/C_BaseCharacter.h"
 
 UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 {
@@ -14,9 +15,9 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].DartCount = 1; LevelParams[0].bHoming = false; LevelParams[0].PullSpeed = 300.f; LevelParams[0].bExplodeOnEnd = false;
-	LevelParams[1].DartCount = 1; LevelParams[1].bHoming = false; LevelParams[1].PullSpeed = 500.f; LevelParams[1].bExplodeOnEnd = false;
-	LevelParams[2].DartCount = 3; LevelParams[2].bHoming = true;  LevelParams[2].PullSpeed = 500.f; LevelParams[2].bExplodeOnEnd = true;
+	LevelParams[0].DartCount = 1; LevelParams[0].bHoming = false; LevelParams[0].PullSpeed = 300.f; LevelParams[0].bExplodeOnEnd = false; LevelParams[0].FieldCenterDistance = 400.f;
+	LevelParams[1].DartCount = 1; LevelParams[1].bHoming = false; LevelParams[1].PullSpeed = 500.f; LevelParams[1].bExplodeOnEnd = false; LevelParams[1].FieldCenterDistance = 450.f;
+	LevelParams[2].DartCount = 3; LevelParams[2].bHoming = true;  LevelParams[2].PullSpeed = 500.f; LevelParams[2].bExplodeOnEnd = true;  LevelParams[2].FieldCenterDistance = 500.f;
 
 	auto MakeAttack = [](float Damage)
 	{
@@ -36,13 +37,13 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 		Spawn.Size = FVector(0.6f, 0.6f, 0.6f);
 		return Spawn;
 	};
-	auto MakeSkill = [](float Cooldown, float EndDamage, float Duration, float FieldDistance)
+	auto MakeSkill = [](float Cooldown, float EndDamage, float Duration, float FieldRadius)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
 		Ctx.Damage = EndDamage;     //仅 L3 爆散伤害
 		Ctx.DamageAttribute = EGlyphAttribute::Wind;
-		Ctx.CollisionSize = FVector(FieldDistance, FieldDistance, FieldDistance); //X = 覆盖距离（场半径 = X/2）
+		Ctx.CollisionSize = FVector(FieldRadius, FieldRadius, FieldRadius); //X = 风场半径（圆心距施法者 = FieldCenterDistance）
 		Ctx.EffectTime = Duration;
 		return Ctx;
 	};
@@ -59,10 +60,10 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：飞镖 1×10；风场 前方 4m / 2s / 牵引中（cd 8）；腾跃 3m（cd 6）
+	//L1：飞镖 1×10；风场 圆心前方 4m / 半径 3m / 2s / 牵引中（cd 8）；腾跃 3m（cd 6）
 	LevelConfigurations[0].Attack = MakeAttack(10.f);
 	LevelConfigurations[0].Attack.SpawnActorContext = MakeHealDart(10.f);
-	LevelConfigurations[0].Skill = MakeSkill(8.f, 0.f, 2.f, 400.f);
+	LevelConfigurations[0].Skill = MakeSkill(8.f, 0.f, 2.f, 300.f);
 	LevelConfigurations[0].Move = MakeMove(6.f, 300.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
@@ -74,10 +75,10 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.05f, TEXT("Leap")) });
 
-	//L2：连射 2×6；风场 前方 5m / 2.5s / 牵引强（cd 10）；腾跃 4m（cd 6）
+	//L2：连射 2×6；风场 圆心前方 4.5m / 半径 3.5m / 2.5s / 牵引强（cd 10）；腾跃 4m（cd 6）
 	LevelConfigurations[1].Attack = MakeAttack(6.f);
 	LevelConfigurations[1].Attack.SpawnActorContext = MakeHealDart(6.f);
-	LevelConfigurations[1].Skill = MakeSkill(10.f, 0.f, 2.5f, 500.f);
+	LevelConfigurations[1].Skill = MakeSkill(10.f, 0.f, 2.5f, 350.f);
 	LevelConfigurations[1].Move = MakeMove(6.f, 400.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
@@ -90,10 +91,10 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.05f, TEXT("Leap")) });
 
-	//L3：扇形 3×5 追踪；风场 前方 6m / 3s / 牵引强 + 结束爆散 15 击飞（cd 12）；腾跃 5m（cd 8）
+	//L3：扇形 3×5 追踪；风场 圆心前方 5m / 半径 4m / 3s / 牵引强 + 结束爆散 15 击飞（cd 12）；腾跃 5m（cd 8）
 	LevelConfigurations[2].Attack = MakeAttack(5.f);
 	LevelConfigurations[2].Attack.SpawnActorContext = MakeHealDart(5.f);
-	LevelConfigurations[2].Skill = MakeSkill(12.f, 15.f, 3.f, 600.f);
+	LevelConfigurations[2].Skill = MakeSkill(12.f, 15.f, 3.f, 400.f);
 	LevelConfigurations[2].Move = MakeMove(8.f, 500.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
@@ -143,11 +144,14 @@ void UC_Glyph_Zephyr::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 
 void UC_Glyph_Zephyr::ApplyVariantMoveSpeed()
 {
-	//变位改写的移速倍率：执行期间生效，执行结束由清理自动移除
-	if (!FMath::IsNearlyEqual(RunningConfiguration.MoveSpeedRate, 1.f))
-	{
-		SetMoveSpeedRate(RunningConfiguration.MoveSpeedRate, 0.f);
-	}
+	//变位改写的移速倍率：施放后持续 VariantMoveSpeedDuration 秒（独立来源，不随执行结束移除；重复施放刷新；刻印被替换后自动失效）
+	const float Rate = RunningConfiguration.MoveSpeedRate;
+	if (FMath::IsNearlyEqual(Rate, 1.f)) return;
+	AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter();
+	if (!IsValid(OwnerCharacter)) return;
+
+	if (!IsValid(VariantBuffSource)) VariantBuffSource = NewObject<UC_ZephyrSpeedBuffSource>(this);
+	OwnerCharacter->AddMoveSpeedModifier(VariantBuffSource, Rate, VariantMoveSpeedDuration);
 }
 
 void UC_Glyph_Zephyr::DoThrow()
@@ -192,10 +196,9 @@ void UC_Glyph_Zephyr::DoField()
 	if (!LevelParams.IsValidIndex(LevelIndex)) return;
 	const FZephyrLevelParams& Params = LevelParams[LevelIndex];
 
-	//风场：圆场覆盖正前方 X m（圆心在正前方 X/2、半径 X/2；X = CollisionSize.X）
-	const float CoverDistance = FMath::Max(50.f, RunningConfiguration.CollisionSize.X);
-	const float FieldRadius = CoverDistance * 0.5f;
-	const FVector Center = GetOwnerLocation() + GetOwnerForward() * FieldRadius;
+	//风场：半径 = CollisionSize.X（3/3.5/4m），圆心在正前方 FieldCenterDistance（4/4.5/5m）
+	const float FieldRadius = FMath::Max(50.f, RunningConfiguration.CollisionSize.X);
+	const FVector Center = GetOwnerLocation() + GetOwnerForward() * Params.FieldCenterDistance;
 
 	FGlyphFieldParams Field;
 	Field.Shape = EGlyphFieldShape::Sphere;
@@ -215,11 +218,12 @@ void UC_Glyph_Zephyr::DoField()
 
 void UC_Glyph_Zephyr::DoLeap()
 {
-	//向前腾跃（Sweep，距离 = MoveFactor = 3/4/5m）
+	//向前腾跃（Sweep，距离 = MoveFactor = 3/4/5m）+ Z 轴抛物线（LeapArcHeight）
 	FGlyphMoveRequest Move;
 	Move.Direction = GetOwnerForward();
 	Move.Distance = RunningConfiguration.MoveFactor;
 	Move.Duration = LeapDuration;
 	Move.Mode = EGlyphMoveMode::Sweep;
+	Move.ArcHeight = LeapArcHeight;
 	MoveOwner(Move);
 }

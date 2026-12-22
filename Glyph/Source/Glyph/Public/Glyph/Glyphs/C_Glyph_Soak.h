@@ -42,6 +42,8 @@ public:
 
 	virtual FGlyphConfigurationContext PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context) override;
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
+	//普攻为按住引导：松开按键立即结束
+	virtual void OnSlotInputReleased(EGlyphType SlotType) override;
 
 	//同目标第 1/2/3/4 道激光的衰减率（0 = 不衰减；后续道按上一道累积乘 (1 − 衰减率)）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Soak")

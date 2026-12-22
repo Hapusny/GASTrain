@@ -23,6 +23,8 @@
 #include "Map/C_GameFlow.h"
 #include "Map/C_GameState.h"
 #include "Player/C_PlayerCharacter.h"
+#include "Test/C_TargetDummy.h"
+#include "Test/C_TestRangeGameMode.h"
 #include "UI/C_UIComponent.h"
 #include "GlyphLog.h"
 
@@ -726,6 +728,12 @@ namespace GlyphDebugCommands
 			return;
 		}
 
+		//测试关卡无 CD 兜底：旧 BP 刻印类仍可能施加冷却 GE —— 激活前清掉现有冷却
+		if (UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent)
+		{
+			if (GIC->IsIgnoringCooldown())GIC->ClearCooldownEffects();
+		}
+
 		const bool bActivated = ASC->TryActivateAbilitiesByTag(AbilityTag.GetSingleTagContainer());
 		Report(FString::Printf(TEXT("Glyph.Cast: %s -> %s"), *SlotName, bActivated ? TEXT("activated") : TEXT("failed")), bActivated);
 	}
@@ -1079,6 +1087,130 @@ namespace GlyphDebugCommands
 		Report(FString::Printf(TEXT("Glyph.Place: %s -> %s (%s)"),
 			*Glyph->GetGlyphID().ToString(), *GetGlyphSlotName(SlotType),
 			bPlaced ? TEXT("ok") : TEXT("rejected")), bPlaced);
+	}
+
+	//测试关卡：打开测试地图（默认 /Game/Game/Map/TestRange）
+	void HandleTestRange(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.TestRange: world is invalid"), false);
+			return;
+		}
+
+		const FString MapPath = Args.Num() > 0 ? Args[0] : FString(TEXT("/Game/Game/Map/TestRange"));
+		UGameplayStatics::OpenLevel(World, FName(*MapPath));
+		Report(FString::Printf(TEXT("Glyph.TestRange: opening %s"), *MapPath), true);
+	}
+
+	//测试关卡：沙盒直放单槽（Tab 编辑条的无头冒烟入口；走 SetSlotGlyphDirect）
+	void HandleTestSlot(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.TestSlot: player inventory not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 2)
+		{
+			Report(TEXT("Usage: Glyph.TestSlot <AttackBase|AttackVariant|SkillBase|SkillVariant|MoveBase|MoveVariant> <GlyphID|GlyphName|ClassName> [Level] | <Slot> Clear"), false);
+			return;
+		}
+
+		EGlyphType SlotType = EGlyphType::None;
+		if (!ParseGlyphSlotType(Args[0], SlotType) || SlotType == EGlyphType::None)
+		{
+			Report(FString::Printf(TEXT("Glyph.TestSlot: unknown slot '%s'"), *Args[0]), false);
+			return;
+		}
+
+		if (Args[1].Equals(TEXT("Clear"), ESearchCase::IgnoreCase))
+		{
+			Inventory->ClearSlotDirect(SlotType);
+			Report(FString::Printf(TEXT("Glyph.TestSlot: cleared %s"), *GetGlyphSlotName(SlotType)), true);
+			return;
+		}
+
+		UClass* GlyphClass = FindGlyphClassByName(Args[1]);
+		if (!IsValid(GlyphClass))
+		{
+			Report(FString::Printf(TEXT("Glyph.TestSlot: glyph '%s' not found among loaded glyph classes"), *Args[1]), false);
+			return;
+		}
+
+		int32 Level = 1;
+		if (Args.Num() >= 3)Level = FMath::Clamp(FCString::Atoi(*Args[2]), 1, 3);
+
+		UC_GlyphBase* Placed = Inventory->SetSlotGlyphDirect(SlotType, GlyphClass, Level);
+		Report(FString::Printf(TEXT("Glyph.TestSlot: %s Lv%d -> %s (%s)"),
+			*Args[1], Level, *GetGlyphSlotName(SlotType),
+			IsValid(Placed) ? TEXT("ok") : TEXT("failed")), IsValid(Placed));
+	}
+
+	//测试关卡：生成额外靶子（默认 100 血、一次性不重生）或清空
+	void HandleTestDummy(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.TestDummy: world is invalid"), false);
+			return;
+		}
+
+		AC_TestRangeGameMode* TestGameMode = Cast<AC_TestRangeGameMode>(World->GetAuthGameMode());
+		if (!IsValid(TestGameMode))
+		{
+			Report(TEXT("Glyph.TestDummy: C_TestRangeGameMode not found (run in test range)"), false);
+			return;
+		}
+
+		if (Args.Num() >= 1 && Args[0].Equals(TEXT("Clear"), ESearchCase::IgnoreCase))
+		{
+			const int32 Removed = TestGameMode->GetExtraDummyCount();
+			TestGameMode->ClearExtraDummies();
+			Report(FString::Printf(TEXT("Glyph.TestDummy: cleared %d extra dummies"), Removed), true);
+			return;
+		}
+
+		const int32 Count = Args.Num() >= 1 ? FMath::Clamp(FCString::Atoi(*Args[0]), 1, 24) : 1;
+		const float Health = Args.Num() >= 2 ? FMath::Max(1.f, FCString::Atof(*Args[1])) : -1.f;
+
+		int32 Spawned = 0;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (IsValid(TestGameMode->SpawnExtraDummy(Health)))++Spawned;
+		}
+
+		Report(FString::Printf(TEXT("Glyph.TestDummy: spawned %d/%d extra dummies (Health=%.0f, extra alive=%d)"),
+			Spawned, Count, Health > 0.f ? Health : TestGameMode->GetExtraDummyHealth(), TestGameMode->GetExtraDummyCount()),
+			Spawned == Count);
+	}
+
+	//测试关卡：忽略冷却开关（无参数 = 切换）
+	void HandleNoCD(const TArray<FString>& Args, UWorld* World)
+	{
+		UC_GlyphInventoryComponent* Inventory = GetPlayerInventory(World);
+		if (!IsValid(Inventory))
+		{
+			Report(TEXT("Glyph.NoCD: player inventory not found"), false);
+			return;
+		}
+
+		bool bNewState = !Inventory->IsIgnoringCooldown();
+		if (Args.Num() >= 1)
+		{
+			if (Args[0].Equals(TEXT("On"), ESearchCase::IgnoreCase))bNewState = true;
+			else if (Args[0].Equals(TEXT("Off"), ESearchCase::IgnoreCase))bNewState = false;
+			else
+			{
+				Report(TEXT("Usage: Glyph.NoCD [On|Off]"), false);
+				return;
+			}
+		}
+
+		Inventory->SetIgnoreCooldown(bNewState);
+		Report(FString::Printf(TEXT("Glyph.NoCD: %s"), bNewState ? TEXT("on") : TEXT("off")), true);
 	}
 
 	//D2-5：无输入环境下开关库存/预设面板，便于 UI 冒烟
@@ -1594,6 +1726,26 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphMenuCommand(
 	TEXT("Glyph.Menu"),
 	TEXT("Toggle the inventory/preset panel without input (UI smoke)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleMenu));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphTestRangeCommand(
+	TEXT("Glyph.TestRange"),
+	TEXT("Open the TestRange map. Usage: Glyph.TestRange [MapPath]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleTestRange));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphTestSlotCommand(
+	TEXT("Glyph.TestSlot"),
+	TEXT("Direct-place a glyph into a slot (test range sandbox). Usage: Glyph.TestSlot <Slot> <GlyphID> [Level] | <Slot> Clear"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleTestSlot));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphTestDummyCommand(
+	TEXT("Glyph.TestDummy"),
+	TEXT("Spawn extra one-shot dummies in front of the player (test range). Usage: Glyph.TestDummy [Count] [Health] | Clear"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleTestDummy));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphNoCDCommand(
+	TEXT("Glyph.NoCD"),
+	TEXT("Toggle/force ignore-cooldown on the player (test range). Usage: Glyph.NoCD [On|Off]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleNoCD));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphValidateCommand(
 	TEXT("Glyph.Validate"),

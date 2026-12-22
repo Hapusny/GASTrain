@@ -18,7 +18,7 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 	LevelParams[1].ArrowCount = 2; LevelParams[1].SlowPercent = 0.25f; LevelParams[1].RootDuration = 0.f; LevelParams[1].bEmergeDamage = false;
 	LevelParams[2].ArrowCount = 3; LevelParams[2].SlowPercent = 0.f;   LevelParams[2].RootDuration = 1.f; LevelParams[2].bEmergeDamage = true;
 
-	auto MakeArrow = [](float Damage)
+	auto MakeArrow = [this](float Damage)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Damage = Damage;
@@ -28,9 +28,17 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 		Spawn.Damage = Damage;
 		Spawn.DamageAttribute = EGlyphAttribute::Soil;
 		Spawn.FireSpeed = 1800.f;   //18m/s
-		Spawn.Range = 1200.f;       //12m
+		Spawn.Range = 400.f;        //瞬发 4m；蓄满 ×3 → 12m（ChargeRangeRate 3.0，部分蓄力线性）
 		Spawn.Size = FVector(0.6f, 0.6f, 0.6f);
 		Ctx.SpawnActorContext = Spawn;
+
+		//蓄力射箭：蓄满影响箭矢的伤害、速度和射程（部分蓄力线性）
+		FGlyphChargeContext Charge;
+		Charge.ChargeTime = AttackChargeTime;
+		Charge.DamageRate = ChargeDamageRate;
+		Charge.SpawnActorSpeedRate = ChargeSpeedRate;
+		Charge.SpawnActorRangeRate = ChargeRangeRate;
+		Ctx.ChargeContexts.Add(Charge);
 		return Ctx;
 	};
 	auto MakeSlowField = []()
@@ -188,25 +196,14 @@ void UC_Glyph_Gravel::DoBurrow()
 {
 	const float Duration = FMath::Max(0.05f, RunningConfiguration.EffectTime);
 
-	//Ghost 向前移动：穿敌穿障碍，不免伤（§8-10 速度 600cm/s，距离 = MoveFactor）
-	FGlyphMoveRequest Move;
-	Move.Direction = GetOwnerForward();
-	Move.Distance = RunningConfiguration.MoveFactor;
-	Move.Duration = Duration;
-	Move.Mode = EGlyphMoveMode::Ghost;
-	TWeakObjectPtr<UC_Glyph_Gravel> WeakThis(this);
-	Move.OnFinished = [WeakThis]()
-	{
-		if (UC_Glyph_Gravel* Glyph = WeakThis.Get()) Glyph->DoEmerge();
-	};
-	MoveOwner(Move);
-
+	//不再强制位移：原地遁地（时长 = EffectTime；时间轴末 Emerge 事件结算破土并结束）
 	//再按位移键：提前破土并结束（窗口随执行结束自动关闭）
+	TWeakObjectPtr<UC_Glyph_Gravel> WeakThis(this);
 	OpenInputWindow(EGlyphType::MoveBase, Duration, [WeakThis](int32)
 	{
 		UC_Glyph_Gravel* Glyph = WeakThis.Get();
 		if (!IsValid(Glyph)) return;
-		Glyph->StopMove();   //触发 OnFinished → DoEmerge
+		Glyph->DoEmerge();
 		//灰盒美术（§8.1）：非时间轴触发的提前破土表现通知
 		Glyph->OnTimelineNotify(FName(TEXT("EmergeEarly")));
 		Glyph->EndAction();

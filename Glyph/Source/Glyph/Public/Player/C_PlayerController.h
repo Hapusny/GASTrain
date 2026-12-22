@@ -62,6 +62,9 @@ private:
 
 	void Menu();
 
+	//测试关卡：菜单键（Tab）切换底部 6 格编辑模式，不打开库存菜单
+	bool ToggleTestRangeEditMode();
+
 	//按下：GIC 先处理（未过期输入窗口 / 执行中刻印），未被消费才激活 Ability
 	void HandleSlotPressed(EGlyphType SlotType, const FGameplayTag& AbilityTag);
 

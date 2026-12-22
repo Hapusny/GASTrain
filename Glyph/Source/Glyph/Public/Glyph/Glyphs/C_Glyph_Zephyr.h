@@ -6,6 +6,13 @@
 #include "Glyph/C_GlyphBase.h"
 #include "C_Glyph_Zephyr.generated.h"
 
+//变位移速加成的独立来源对象（UObject 是抽象类不能直接 NewObject，用这个空壳做移速修饰的 Source）
+UCLASS()
+class GLYPH_API UC_ZephyrSpeedBuffSource : public UObject
+{
+	GENERATED_BODY()
+};
+
 //轻风分级结构参数（§5.3.5）
 USTRUCT(BlueprintType)
 struct FZephyrLevelParams
@@ -27,6 +34,10 @@ struct FZephyrLevelParams
 	//技能：结束时爆散（L3：15 点伤害 + 击飞）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Zephyr")
 	bool bExplodeOnEnd = false;
+
+	//技能：风场圆心距施法者的前方距离（cm；半径取 CollisionSize.X）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Zephyr")
+	float FieldCenterDistance = 400.f;
 };
 
 /**
@@ -51,9 +62,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
 	float FanAngleDeg = 15.f;
 
-	//腾跃耗时（秒）
+	//腾跃耗时（秒）与 Z 轴抛物线高度（cm）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
 	float LeapDuration = 0.35f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
+	float LeapArcHeight = 200.f;
+
+	//变位移速加成持续时长（秒；施放后生效，不随执行结束移除，重复施放刷新）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
+	float VariantMoveSpeedDuration = 2.f;
 
 	//风场结束爆散击飞（L3：水平击退距离 + 垂直抛物线高度，cm）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
@@ -71,4 +89,8 @@ private:
 	void DoThrow();
 	void DoField();
 	void DoLeap();
+
+	//变位移速加成的独立来源（挂在本刻印下；执行结束清理不会移除它，刻印失效后自动过期）
+	UPROPERTY(Transient)
+	TObjectPtr<UObject> VariantBuffSource;
 };

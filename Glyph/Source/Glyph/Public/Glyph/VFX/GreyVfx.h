@@ -51,6 +51,8 @@ namespace GreyVfx
 	GLYPH_API AC_GreyFxActor* SpawnArcAt(UWorld* World, const FVector& Center, float Yaw, const FLinearColor& Color, float Radius, float AngleDeg, float Opacity, float Duration);
 	//线束：从施法者脚下沿 Direction 射出
 	GLYPH_API AC_GreyFxActor* SpawnLine(AActor* Caster, const FVector& Direction, const FLinearColor& Color, float Length, float Width = 60.f, float Opacity = 0.6f, float Duration = 0.25f);
+	//两点连线：从 From 到 To 的线段（浸润激光引导连接施法者与命中目标）
+	GLYPH_API AC_GreyFxActor* SpawnBeamAt(UWorld* World, const FVector& From, const FVector& To, const FLinearColor& Color, float Width = 24.f, float Opacity = 0.6f, float Duration = 0.15f);
 	//爆点：贴地环 + 半透明球闪（Center 传入即用，调用方自行取脚底）
 	GLYPH_API AC_GreyFxActor* SpawnBurst(UWorld* World, const FVector& Center, const FLinearColor& Color, float Radius, float Opacity = 0.5f, float Duration = 0.3f);
 	//盾 / 罩：前方扇面（挂 FollowActor，正前方 ForwardOffset）或 360° 球罩（挂 FollowActor 中心）

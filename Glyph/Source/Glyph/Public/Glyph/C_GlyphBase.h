@@ -198,11 +198,15 @@ struct FGlyphChargeContext
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float SpawnActorSizeRate = 1.f;
 
-	//生成物速度影响倍率 
+	//生成物速度影响倍率
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float SpawnActorSpeedRate = 1.f;
 
-	//效果持续时间影响倍率 
+	//生成物射程影响倍率（沉砾蓄力：影响箭矢射程）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
+	float SpawnActorRangeRate = 1.f;
+
+	//效果持续时间影响倍率
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float EffectTimeRate = 1.f;
 
@@ -388,7 +392,8 @@ struct FGlyphMoveRequest
 	float Distance = 0.f;
 	float Duration = 0.5f;
 	EGlyphMoveMode Mode = EGlyphMoveMode::Sweep;
-	bool bEmitTravelEvents = false;      //沿途按距离广播 OnTravel
+	bool bEmitTravelEvents = false;      //兼容保留：OnTravel 现始终广播，见 MoveOwner
+	float ArcHeight = 0.f;               //> 0 时位移带 Z 轴抛物线（腾跃）
 	TFunction<void()> OnFinished;
 };
 
@@ -404,6 +409,9 @@ struct FGlyphActiveMove
 	bool bGhost = false;
 	bool bEmitTravel = false;
 	float TravelAccumulated = 0.f;
+	bool bArc = false;
+	float ArcHeight = 0.f;
+	float BaseZ = 0.f;
 	double LastTickTime = 0.0;
 	TFunction<void()> OnFinished;
 	FTimerHandle TimerHandle;
@@ -536,6 +544,12 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "C|Tool|Damage")
 	float ApplyDamageToTarget(AActor* Target, float Damage,EGlyphAttribute Attribute,TSubclassOf<UGameplayEffect> DamageEffect, UObject* OptionalParticleSystem = nullptr);
+
+	//隐身突袭标记（露珠 L3）：破隐的那次施放在本刻印上记录，首次伤害 ×1.5 后清除；下次激活本刻印时重置
+	void SetStealthAmbushPending(bool bPending) { bStealthAmbushPending = bPending; }
+
+	UFUNCTION(BlueprintPure, Category = "C|Glyph")
+	bool IsStealthAmbushPending() const { return bStealthAmbushPending; }
 
 	UFUNCTION(BlueprintCallable, Category = "C|Tool|Effect")
 	void ApplyEffectToTarget(AActor* Target, TSubclassOf<UGameplayEffect> Effect, float Duration = 0.f,float Level = 1.f);
@@ -787,6 +801,9 @@ private:
 
 	//执行令牌：每次激活 / 清理自增，过期计时器回调失效
 	uint64 ExecutionToken = 0;
+
+	//隐身突袭标记（破隐攻击的首次伤害 ×1.5，见 ApplyDamageToTarget）
+	bool bStealthAmbushPending = false;
 
 	//时间轴运行时状态
 	TArray<FGlyphTimelineOccurrence> TimelineOccurrences;

@@ -50,8 +50,13 @@ class GLYPH_API UC_Glyph_Terracotta : public UC_GlyphBase
 public:
 	UC_Glyph_Terracotta();
 
+	virtual void ActivateGlyph() override;
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
 	virtual void BaseEventReceived_Implementation(EBaseEventType EventType, const FGlyphEventContext& Context) override;
+
+	//体型缩放（按等级 小 / 中 / 大；本位与变位同表）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
+	TArray<float> BodyScales;
 
 	//普攻：投掷距离 6m、冲撞速度 12m/s、待机消失 2s、泥偶生命
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
@@ -147,4 +152,7 @@ private:
 	void DoSpawn();
 	void DoFlip();
 	void SpawnVariantSummon(EGlyphType BaseSlot, const FGlyphEventContext& Context);
+
+	//位移槽：施法起点（后翻结束后在此处生成嘲讽泥偶，不卡玩家）
+	FVector MoveStartLocation = FVector::ZeroVector;
 };

@@ -113,6 +113,7 @@ void UC_Glyph_Slab::ActivateGlyph()
 FGlyphConfigurationContext UC_Glyph_Slab::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
 	//变位：动作 / 移速 −10/12/15%、伤害 +10/12/15%、范围 +1/1.5/2m；L3 额外减伤 15%（按变位自身等级，§5.3.8）
+	//生成物同样受影响：速度 / 体积 ×(1+Rate)、射程 +1/1.5/2m
 	static const float Rates[3] = { 0.10f, 0.12f, 0.15f };
 	static const float RangeBonus[3] = { 100.f, 150.f, 200.f };
 	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
@@ -122,6 +123,9 @@ FGlyphConfigurationContext UC_Glyph_Slab::PreProcessContext_Implementation(EGlyp
 	Context.MoveSpeedRate *= (1.f - Rate);
 	Context.Damage *= (1.f + Rate);
 	Context.CollisionSize.X += RangeBonus[LevelIndex];
+	Context.SpawnActorContext.FireSpeed *= (1.f + Rate);
+	Context.SpawnActorContext.Size *= (1.f + Rate);
+	Context.SpawnActorContext.Range += RangeBonus[LevelIndex];
 	if (LevelIndex == 2)
 	{
 		Context.DamageReductionBonus += 0.15f;

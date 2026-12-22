@@ -653,9 +653,12 @@ float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttr
     Damage = FMath::Max(0.f, Damage);
 
     //12 枚：施法者隐身突袭——隐身来源刻印等级 ≥ 3 时本次伤害 ×1.5，攻击后解除隐身（§3.6）
+    //露珠破隐改在施放普攻/技能槽时（ActivateSlotGlyph）：破隐那一下在本刻印上留 bStealthAmbushPending（首次伤害 ×1.5）
     AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter();
     const bool bWasInvisible = IsValid(OwnerCharacter) && OwnerCharacter->HasStatus(EGlyphStatusType::Invisible);
-    if (bWasInvisible && OwnerCharacter->GetInvisibleSourceLevel() >= 3)
+    const bool bAmbushBonus = bStealthAmbushPending || (bWasInvisible && OwnerCharacter->GetInvisibleSourceLevel() >= 3);
+    bStealthAmbushPending = false;
+    if (bAmbushBonus)
     {
         Damage *= 1.5f;
     }
@@ -781,6 +784,20 @@ void UC_GlyphBase::BaseEventReceived_Implementation(EBaseEventType EventType, co
 
 void UC_GlyphBase::ApplyCooldown_Implementation(EGlyphType BaseGlyphType)
 {
+    //测试关卡无 CD：玩家库存开启忽略冷却时不再施加冷却 GE（连段的延迟冷却同样走这里，一并跳过）
+    if (const AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
+    {
+        if (const UC_GlyphInventoryComponent* Inventory = OwnerCharacter->GlyphInventoryComponent)
+        {
+            if (Inventory->IsIgnoringCooldown())
+            {
+                UE_LOG(LogGlyph, Log, TEXT("Cooldown skipped (NoCD): Glyph=%s Slot=%d"),
+                    *GetGlyphID().ToString(), static_cast<int32>(BaseGlyphType));
+                return;
+            }
+        }
+    }
+
     //12 枚：C++ 默认冷却实现；与 BP_C_GlyphBase 等价（冷却 GE + Datas.Duration）
     const float Cooldown = RunningConfiguration.Cooldown;
     if (Cooldown <= 0.f) return;
@@ -1299,7 +1316,9 @@ TArray<AActor*> UC_GlyphBase::DistributeTargets(const TArray<AActor*>& Candidate
 
     while (Result.Num() < Count)
     {
-        Result.Add(Result[FMath::RandRange(0, Result.Num() - 1)]);
+        //先拷贝到局部再 Add：直接 Result.Add(Result[i]) 会把数组自身元素引用传给 Add，触发 TArray 断言
+        AActor* Picked = Result[FMath::RandRange(0, Result.Num() - 1)];
+        Result.Add(Picked);
     }
     return Result;
 }
@@ -1539,6 +1558,11 @@ AC_GlyphProjectile* UC_GlyphBase::SpawnProjectile(const FGlyphProjectileParams& 
     AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter();
 
     FGlyphProjectileParams InitParams = Params;
+    //间隙变位「穿透障碍」（bIgnoreObstacle）同时让直线投射物贯穿敌人：命中不销毁（投射物内按每目标 1 次去重）；追踪弹保持单体
+    if (RunningConfiguration.bIgnoreObstacle && InitParams.PenetrateCount >= 0 && InitParams.Motion == EGlyphProjectileMotion::Linear)
+    {
+        InitParams.PenetrateCount = -1;
+    }
     if (InitParams.Origin.IsNearlyZero())
     {
         //未指定原点：施法者位置 + 上方 60cm
@@ -1689,9 +1713,19 @@ void UC_GlyphBase::MoveOwner(const FGlyphMoveRequest& Request)
     ActiveMove.Distance = Distance;
     ActiveMove.Duration = Request.Duration;
     ActiveMove.bGhost = Request.Mode == EGlyphMoveMode::Ghost;
-    ActiveMove.bEmitTravel = Request.bEmitTravelEvents;
+    //OnTravel 始终广播（燃屑变位等沿轨迹生成粉尘用）；没有监听者时无副作用
+    ActiveMove.bEmitTravel = true;
+    ActiveMove.bArc = Request.ArcHeight > 0.f;
+    ActiveMove.ArcHeight = FMath::Max(0.f, Request.ArcHeight);
+    ActiveMove.BaseZ = OwnerCharacter->GetActorLocation().Z;
     ActiveMove.OnFinished = Request.OnFinished;
     ActiveMove.LastTickTime = World->GetTimeSeconds();
+
+    //Ghost：位移期间关闭角色碰撞（穿敌穿障碍；否则 CharacterMovement 会把角色从敌人胶囊里推出来）
+    if (ActiveMove.bGhost)
+    {
+        OwnerCharacter->SetActorEnableCollision(false);
+    }
 
     const uint64 Token = ExecutionToken;
     World->GetTimerManager().SetTimer(ActiveMove.TimerHandle, FTimerDelegate::CreateWeakLambda(this, [this, Token]()
@@ -1720,6 +1754,15 @@ void UC_GlyphBase::TickMoveOwner()
     //按时间均匀推进：Duration 内走满 Distance
     const float Alpha = ActiveMove.Duration > 0.f ? FMath::Clamp(ActiveMove.Elapsed / ActiveMove.Duration, 0.f, 1.f) : 1.f;
     const float StepDistance = FMath::Max(0.f, ActiveMove.Distance * Alpha - ActiveMove.Moved);
+
+    //Z 轴抛物线（腾跃）：先抬到当前时刻弧高，再做水平扫掠（可在抬升高度越过矮目标）
+    if (ActiveMove.bArc)
+    {
+        const float ArcZ = FMath::Sin(Alpha * PI) * ActiveMove.ArcHeight;
+        FVector Lifted = OwnerCharacter->GetActorLocation();
+        Lifted.Z = ActiveMove.BaseZ + ArcZ;
+        OwnerCharacter->SetActorLocation(Lifted, /*bSweep*/false);
+    }
 
     bool bBlocked = false;
     if (StepDistance > 0.f)
@@ -1769,6 +1812,22 @@ void UC_GlyphBase::StopMoveInternal(bool bInvokeOnFinished)
     {
         World->GetTimerManager().ClearTimer(ActiveMove.TimerHandle);
     }
+
+    //收尾：还原 Z（弧线被打断 / 结束时落回原高度）与碰撞（Ghost 期间关闭）
+    if (AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
+    {
+        if (ActiveMove.bArc || ActiveMove.bGhost)
+        {
+            FVector Location = OwnerCharacter->GetActorLocation();
+            if (ActiveMove.bArc) Location.Z = ActiveMove.BaseZ;
+            OwnerCharacter->SetActorLocation(Location, /*bSweep*/false);
+        }
+        if (ActiveMove.bGhost)
+        {
+            OwnerCharacter->SetActorEnableCollision(true);
+        }
+    }
+
     TFunction<void()> OnFinished = MoveTemp(ActiveMove.OnFinished);
     ActiveMove = FGlyphActiveMove();
     if (bInvokeOnFinished && OnFinished) OnFinished();

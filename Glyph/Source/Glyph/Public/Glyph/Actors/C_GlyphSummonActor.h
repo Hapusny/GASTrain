@@ -43,6 +43,7 @@ struct FGlyphSummonParams
 	float SplitDamage = 0.f;
 	float SplitSearchRadius = 300.f;
 	float SplitIdleExpire = 1.5f;
+	float BodyScale = 1.f;           //体型缩放（陶俑按等级 小 0.6 / 中 0.8 / 大 1.0）
 	EGlyphAttribute Attribute = EGlyphAttribute::Soil;
 	TSubclassOf<UGameplayEffect> DamageEffect;
 };
@@ -59,6 +60,8 @@ class GLYPH_API AC_GlyphSummonActor : public AC_BaseCharacter
 
 public:
 	AC_GlyphSummonActor();
+
+	virtual void BeginPlay() override;
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual UAttributeSet* GetAttributeSet() const override;

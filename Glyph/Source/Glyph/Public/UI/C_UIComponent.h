@@ -15,6 +15,7 @@ class UC_GlyphEpiphanyWidget;
 class UC_GlyphInitialPoolWidget;
 class UC_GlyphInventoryWidget;
 class UC_GlyphPresetWidget;
+class UC_TestRangeWidget;
 
 enum class EGlyphType : uint8;
 
@@ -74,6 +75,16 @@ public:
 	UFUNCTION()
 	void HideCodex();
 
+	//测试关卡：底部 6 格刻印编辑条（仅测试关卡 GameMode 下创建；正常流程不创建）
+	UFUNCTION(BlueprintCallable, Category = "C|UI|TestRange")
+	void SetTestRangeEditMode(bool bEdit);
+
+	UFUNCTION(BlueprintPure, Category = "C|UI|TestRange")
+	bool IsTestRangeMode() const;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI|TestRange")
+	TSubclassOf<UC_TestRangeWidget> TestRangeWidgetClass;
+
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_GlyphInventoryWidget>GlyphInventoryWidgetClass;
 
@@ -129,6 +140,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UC_GlyphDetailWidget> DetailWidget;
+
+	//测试关卡：底部 6 格刻印编辑条
+	UPROPERTY()
+	TObjectPtr<UC_TestRangeWidget> TestRangeWidget;
 
 	//D2-5/D2-6：模态弹窗期间隐藏预设/详情侧栏，关闭后按库存界面状态恢复
 	void SetMenuSidePanelsVisible(bool bVisible);

@@ -85,6 +85,27 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	void SetGlyphType(UC_GlyphBase* TargetGlyph,EGlyphType TargetType);
 
+	//测试关卡：沙盒直放——直接把一枚刻印放进指定槽位（不经过 8 格库容、不查同 ID 去重；同一刻印可放多格，各格独立实例）
+	//覆盖已有内容；旧刻印正在执行时先 InterruptExecution。返回新实例（失败为 null）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|TestRange")
+	UC_GlyphBase* SetSlotGlyphDirect(EGlyphType SlotType, TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level = 1);
+
+	//测试关卡：清空指定槽位的直放内容（库容内刻印只解除放置，留在库容）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|TestRange")
+	void ClearSlotDirect(EGlyphType SlotType);
+
+	//---- 测试关卡 / 调试：忽略冷却开关 ----
+	//开启时：立即清除现有冷却 GE；ApplyCooldown 不再施加冷却（连段延迟冷却同样跳过）；关闭后恢复原行为
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Cooldown")
+	void SetIgnoreCooldown(bool bIgnore);
+
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Cooldown")
+	bool IsIgnoringCooldown() const { return bIgnoreCooldown; }
+
+	//立即移除玩家身上由冷却 GE 授予的效果（攻击 / 技能 / 位移三个冷却标签）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Cooldown")
+	void ClearCooldownEffects();
+
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	void RemoveAllGlyph();
 
@@ -122,6 +143,10 @@ public:
 	//灰盒美术（§8.1 D2）：蓄力只读查询（蓄力 Halo 进度环驱动器用）
 	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
 	bool IsCharging() const;
+
+	//当前正在蓄力的刻印（蓄力指示色按它的元素取；无蓄力返回 null）
+	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
+	UC_GlyphBase* GetChargingGlyph() const;
 
 	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Input")
 	float GetChargeProgress01() const;
@@ -249,6 +274,13 @@ protected:
 private:
 	UPROPERTY()
 	TArray<TObjectPtr<UC_GlyphBase>>GlyphInventory;
+
+	//测试关卡：直放槽位实例的强引用（索引 = EGlyphType 数值；槽位数组本身是弱引用，需此处保活）
+	UPROPERTY()
+	TArray<TObjectPtr<UC_GlyphBase>> DirectSlotGlyphs;
+
+	//测试关卡：忽略冷却开关（默认关；只由测试关卡 UI / 调试命令开启）
+	bool bIgnoreCooldown = false;
 
 	//D0-5：默认刻印按功能槽缓存，避免普攻/位移共享运行状态
 	UPROPERTY()

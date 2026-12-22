@@ -3,6 +3,7 @@
 
 #include "Glyph/Glyphs/C_Glyph_EmberShard.h"
 #include "Glyph/Actors/C_GlyphDust.h"
+#include "Character/C_BaseCharacter.h"
 
 UC_Glyph_EmberShard::UC_Glyph_EmberShard()
 {
@@ -149,9 +150,17 @@ void UC_Glyph_EmberShard::DoBlast()
 
 void UC_Glyph_EmberShard::DoRoll()
 {
-	//向前翻滚（Sweep）：无伤害；沿途广播 OnTravel（变位生成粉尘）
+	//向当前移动方向翻滚（无移动输入时回退面朝方向）；Sweep 无伤害；沿途广播 OnTravel（变位生成粉尘）
+	FVector Direction = FVector::ZeroVector;
+	if (const AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
+	{
+		Direction = OwnerCharacter->GetLastMovementInputVector();
+		Direction.Z = 0.f;
+	}
+	if (!Direction.Normalize()) Direction = GetOwnerForward();
+
 	FGlyphMoveRequest Move;
-	Move.Direction = GetOwnerForward();
+	Move.Direction = Direction;
 	Move.Distance = RunningConfiguration.MoveFactor;
 	Move.Duration = RollDuration;
 	Move.Mode = EGlyphMoveMode::Sweep;
@@ -159,11 +168,11 @@ void UC_Glyph_EmberShard::DoRoll()
 	MoveOwner(Move);
 }
 
-void UC_Glyph_EmberShard::SpawnDustAt(const FVector& Location)
+void UC_Glyph_EmberShard::SpawnDustAt(const FVector& Location, float Radius)
 {
 	FGlyphDustParams DustParams;
 	DustParams.Location = Location;
-	DustParams.Radius = DustRadius;
+	DustParams.Radius = Radius > 0.f ? Radius : DustRadius;
 	DustParams.Duration = DustDuration;
 	DustParams.SmallDamage = DustSmallDamage;
 	DustParams.BigDamage = DustBigDamage;
@@ -174,33 +183,42 @@ void UC_Glyph_EmberShard::SpawnDustAt(const FVector& Location)
 
 void UC_Glyph_EmberShard::BaseEventReceived_Implementation(EBaseEventType EventType, const FGlyphEventContext& Context)
 {
-	//变位：攻击命中（OnHit）与位移轨迹（OnTravel）在事件位置生成粉尘（按变位自身等级 1/1/2 颗）
-	if (EventType != EBaseEventType::OnHit && EventType != EBaseEventType::OnTravel) return;
-
+	//变位：只在「轨迹」上生成粉尘（不再命中生成）
+	// - OnTravel：位移路径（每 1m）与投射物弹道（每 1m）
+	// - OnCast：近战攻击无弹道 → 沿前方到攻击距离 CollisionSize.X 的路径等距生成（位移变位不额外生成，靠 OnTravel）
 	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
 	if (!LevelParams.IsValidIndex(LevelIndex)) return;
 	const int32 Count = FMath::Max(1, LevelParams[LevelIndex].VariantDustCount);
 
-	FVector Location = Context.EventLocation;
-	if (Location.IsNearlyZero() && IsValid(Context.HitActor))
+	if (EventType == EBaseEventType::OnTravel)
 	{
-		Location = Context.HitActor->GetActorLocation();
-	}
-	if (Location.IsNearlyZero()) return;
+		const FVector Location = Context.EventLocation;
+		if (Location.IsNearlyZero()) return;
 
-	if (Count <= 1)
-	{
-		SpawnDustAt(Location);
+		//多颗：沿事件朝向的横向两侧错位
+		FVector Toward = Context.EventToward.GetSafeNormal();
+		if (Toward.IsNearlyZero()) Toward = GetOwnerForward();
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Toward).GetSafeNormal();
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const float Sign = (Index % 2 == 0) ? -1.f : 1.f;
+			const FVector Offset = Count > 1 ? Right * Sign * VariantDustSpacing : FVector::ZeroVector;
+			SpawnDustAt(Location + Offset, VariantDustRadius);
+		}
 		return;
 	}
 
-	//多颗：沿事件朝向的横向两侧错位
-	FVector Toward = Context.EventToward.GetSafeNormal();
-	if (Toward.IsNearlyZero()) Toward = GetOwnerForward();
-	const FVector Right = FVector::CrossProduct(FVector::UpVector, Toward).GetSafeNormal();
-	for (int32 Index = 0; Index < Count; ++Index)
+	if (EventType == EBaseEventType::OnCast && GlyphType != EGlyphType::MoveVariant)
 	{
-		const float Sign = (Index % 2 == 0) ? -1.f : 1.f;
-		SpawnDustAt(Location + Right * Sign * VariantDustSpacing);
+		//近战攻击轨迹：从施法者沿前方到攻击距离（CollisionSize.X）等距生成
+		const FVector Origin = Context.EventLocation.IsNearlyZero() ? GetOwnerLocation() : Context.EventLocation;
+		FVector Toward = Context.EventToward.GetSafeNormal();
+		if (Toward.IsNearlyZero()) Toward = GetOwnerForward();
+		const float Reach = FMath::Max(100.f, RunningConfiguration.CollisionSize.X);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const float Distance = Reach * static_cast<float>(Index + 1) / static_cast<float>(Count + 1);
+			SpawnDustAt(Origin + Toward * Distance, VariantDustRadius);
+		}
 	}
 }

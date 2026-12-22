@@ -11,6 +11,9 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 	GlyphAttribute = EGlyphAttribute::Soil;
 	MaxLevel = 3;
 
+	//体型缩放：小 / 中 / 大（刻印表：L1 小、L2 中、L3 大；变位同表）
+	BodyScales = { 0.6f, 0.8f, 1.0f };
+
 	//分级结构参数
 	LevelParams.SetNum(3);
 	LevelParams[0].ChargeSearchRadius = 400.f; LevelParams[0].SplitCount = 0; LevelParams[0].SplitDamage = 3.f; LevelParams[0].Arms = 1; LevelParams[0].TauntMaxHealth = 20.f; LevelParams[0].bTauntExplode = false;
@@ -72,7 +75,6 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, {
-		MakeTimelineEvent(0.05f, TEXT("Spawn")),
 		MakeTimelineEvent(0.05f, TEXT("Flip")) });
 
 	//L2：冲撞 12/索敌 5m；投石 2 臂 ×6（cd 10）；嘲讽 30 血 / 4s + 后翻 3m（cd 6）
@@ -82,7 +84,6 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, {
-		MakeTimelineEvent(0.05f, TEXT("Spawn")),
 		MakeTimelineEvent(0.05f, TEXT("Flip")) });
 
 	//L3：冲撞 9/索敌 6m + 分裂 2×3；投石 3 臂 ×5（cd 12）；嘲讽 40 血 / 5s + 被毁爆炸 2m/5 + 后翻 4m（cd 7）
@@ -92,13 +93,19 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.5f, {
-		MakeTimelineEvent(0.05f, TEXT("Spawn")),
 		MakeTimelineEvent(0.05f, TEXT("Flip")) });
 
 	//L1 镜像
 	AttackConfiguration = LevelConfigurations[0].Attack;
 	SkillConfiguration = LevelConfigurations[0].Skill;
 	MoveConfiguration = LevelConfigurations[0].Move;
+}
+
+void UC_Glyph_Terracotta::ActivateGlyph()
+{
+	//记录施法起点（位移槽后翻结束后在此处生成嘲讽泥偶）
+	MoveStartLocation = GetOwnerLocation();
+	Super::ActivateGlyph();
 }
 
 void UC_Glyph_Terracotta::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
@@ -127,6 +134,7 @@ void UC_Glyph_Terracotta::DoSpawn()
 	Summon.Forward = Forward;
 	Summon.Attribute = EGlyphAttribute::Soil;
 	Summon.DamageEffect = DefaultDamageEffect;
+	Summon.BodyScale = BodyScales.IsValidIndex(LevelIndex) ? BodyScales[LevelIndex] : 1.f;
 
 	switch (GlyphType)
 	{
@@ -165,9 +173,9 @@ void UC_Glyph_Terracotta::DoSpawn()
 	}
 	case EGlyphType::MoveBase:
 	{
-		//嘲讽泥偶：原点，生命 20/30/40，持续 3/4/5s，嘲讽半径 4m；L3 被摧毁爆炸 2m/5 点
+		//嘲讽泥偶：生成在记录的施法起点（后翻结束后才生成，不卡玩家），生命 20/30/40，持续 3/4/5s，嘲讽半径 4m；L3 被摧毁爆炸 2m/5 点
 		Summon.Mode = EGlyphSummonMode::Taunt;
-		Summon.Location = OwnerLocation;
+		Summon.Location = MoveStartLocation;
 		Summon.MaxHealth = Level.TauntMaxHealth;
 		Summon.Duration = RunningConfiguration.EffectTime > 0.f ? RunningConfiguration.EffectTime : 3.f;
 		Summon.TauntRadius = TauntRadius;
@@ -187,12 +195,17 @@ void UC_Glyph_Terracotta::DoSpawn()
 
 void UC_Glyph_Terracotta::DoFlip()
 {
-	//同时后翻 2/3/4m（Sweep）
+	//后翻 2/3/4m（Sweep）；后翻结束（OnFinished）才在记录的起点生成嘲讽泥偶，避免生成在玩家脚下卡住玩家
 	FGlyphMoveRequest Move;
 	Move.Direction = -GetOwnerForward();
 	Move.Distance = RunningConfiguration.MoveFactor;
 	Move.Duration = FlipDuration;
 	Move.Mode = EGlyphMoveMode::Sweep;
+	TWeakObjectPtr<UC_Glyph_Terracotta> WeakThis(this);
+	Move.OnFinished = [WeakThis]()
+	{
+		if (UC_Glyph_Terracotta* Glyph = WeakThis.Get()) Glyph->DoSpawn();
+	};
 	MoveOwner(Move);
 }
 
@@ -234,6 +247,7 @@ void UC_Glyph_Terracotta::SpawnVariantSummon(EGlyphType BaseSlot, const FGlyphEv
 	Summon.Forward = Forward;
 	Summon.Attribute = EGlyphAttribute::Soil;
 	Summon.DamageEffect = DefaultDamageEffect;
+	Summon.BodyScale = BodyScales.IsValidIndex(LevelIndex) ? BodyScales[LevelIndex] : 1.f;
 
 	if (BaseSlot == EGlyphType::AttackBase)
 	{

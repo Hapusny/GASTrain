@@ -10,11 +10,13 @@
 #include "UI/C_GlyphInitialPoolWidget.h"
 #include "UI/C_GlyphInventoryWidget.h"
 #include "UI/C_GlyphPresetWidget.h"
+#include "UI/C_TestRangeWidget.h"
 #include "Player/C_PlayerCharacter.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "GlyphLog.h"
 #include "Kismet/GameplayStatics.h"
 #include "Map/C_GameMode.h"
+#include "Test/C_TestRangeGameMode.h"
 #include "TimerManager.h"
 
 UC_UIComponent::UC_UIComponent()
@@ -39,6 +41,9 @@ UC_UIComponent::UC_UIComponent()
 
 	//D2-6：详情面板
 	DetailWidgetClass = UC_GlyphDetailWidget::StaticClass();
+
+	//测试关卡：底部 6 格刻印编辑条
+	TestRangeWidgetClass = UC_TestRangeWidget::StaticClass();
 }
 
 void UC_UIComponent::BeginPlay()
@@ -65,6 +70,23 @@ void UC_UIComponent::BeginPlay()
 		Inventory->OnGlyphAcquireResolved.AddDynamic(this, &ThisClass::HideAcquisitionDialog);
 		Inventory->OnGlyphAcquired.AddDynamic(this, &ThisClass::HandleGlyphAcquired);
 		Inventory->OnGlyphResonance.AddDynamic(this, &ThisClass::HandleGlyphResonance);
+	}
+
+	//测试关卡：仅测试关卡 GameMode 下创建底部 6 格编辑条（正常流程不创建；初始池绑定只对 AC_GameMode 生效，测试关卡自然跳过）
+	if (IsTestRangeMode() && IsValid(PlayerController) && TestRangeWidgetClass)
+	{
+		TestRangeWidget = CreateWidget<UC_TestRangeWidget>(PlayerController, TestRangeWidgetClass);
+		if (IsValid(TestRangeWidget))
+		{
+			TestRangeWidget->Init(Character->GlyphInventoryComponent);
+			TestRangeWidget->AddToViewport(5);
+			TestRangeWidget->RefreshCells();
+			UE_LOG(LogGlyph, Log, TEXT("TestRange widget created: class=%s"), *GetNameSafe(TestRangeWidgetClass.Get()));
+		}
+		else
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("TestRange widget creation failed: class=%s"), *GetNameSafe(TestRangeWidgetClass.Get()));
+		}
 	}
 
 	//D2-3：顿悟请求/结束
@@ -588,4 +610,14 @@ void UC_UIComponent::HideEpiphanyDialog()
 	SetMenuSidePanelsVisible(IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport());
 
 	UE_LOG(LogGlyph, Log, TEXT("Epiphany dialog hidden"));
+}
+
+void UC_UIComponent::SetTestRangeEditMode(bool bEdit)
+{
+	if (IsValid(TestRangeWidget))TestRangeWidget->SetEditMode(bEdit);
+}
+
+bool UC_UIComponent::IsTestRangeMode() const
+{
+	return Cast<AC_TestRangeGameMode>(UGameplayStatics::GetGameMode(this)) != nullptr;
 }

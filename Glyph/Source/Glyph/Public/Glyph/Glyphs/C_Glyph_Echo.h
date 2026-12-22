@@ -52,9 +52,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
 	float BoomRadius = 200.f;
 
-	//弹射范围（4m；同时作为弹射音波的射程）
+	//弹射范围（6m；同时作为弹射音波的射程）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
-	float BounceRange = 400.f;
+	float BounceRange = 600.f;
 
 	//弹射音波起点沿方向偏移（避免立即再次命中上一目标，cm）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
@@ -64,12 +64,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
 	float BackflyDuration = 0.25f;
 
-	//变位音刃：本次伤害比例（35/40/50%）、弹射范围 4m、速度与大小
+	//变位音刃：本次伤害比例（35/40/50%）、弹射范围 6m、速度与大小
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
 	TArray<float> VariantDamageRatios;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
-	float VariantBounceRange = 400.f;
+	float VariantBounceRange = 600.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
 	float VariantBladeSpeed = 1600.f;

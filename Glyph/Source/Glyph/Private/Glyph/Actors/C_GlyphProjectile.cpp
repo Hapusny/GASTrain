@@ -18,6 +18,9 @@
 
 namespace
 {
+	//沿途广播 OnTravel（燃屑变位轨迹粉尘）的距离间隔（cm）
+	constexpr float TravelEventDistance = 100.f;
+
 	//12 枚：指定朝向的盒内敌对角色（十字判定用；调用方再做阵营过滤）
 	void OverlapHostilesInBox(UWorld* World, const FVector& Center, const FQuat& Rot, const FVector& Extent, const AActor* IgnoreActor, TArray<AActor*>& Out)
 	{
@@ -250,6 +253,23 @@ void AC_GlyphProjectile::MoveStep(float MoveDistance)
 
 	SetActorLocationAndRotation(To, Direction.Rotation());
 	Traveled += MoveDistance;
+
+	//沿途按距离广播 OnTravel（燃屑变位等沿弹道生成粉尘；每 1m 一次）
+	if (UC_GlyphBase* G = Glyph.Get())
+	{
+		TravelEmitAccumulated += MoveDistance;
+		while (TravelEmitAccumulated >= TravelEventDistance)
+		{
+			TravelEmitAccumulated -= TravelEventDistance;
+			FGlyphEventContext Ctx;
+			Ctx.BaseGlyph = G;
+			Ctx.EventLocation = GetActorLocation();
+			Ctx.EventToward = Direction;
+			Ctx.HitActor = nullptr;
+			G->BaseEvent(EBaseEventType::OnTravel, Ctx);
+		}
+	}
+
 	CheckHits(To);
 	if (bPendingDestroy && !bExpired) Expire();
 }
@@ -313,6 +333,11 @@ int32 AC_GlyphProjectile::CheckHits(const FVector& Center)
 		{
 			const double* Last = LastHitTime.Find(Key);
 			if (Last && Now - *Last < Params.HitInterval) continue;
+		}
+		else if ((Params.Motion == EGlyphProjectileMotion::Boomerang || RemainingPenetrations < 0) && LastHitTime.Contains(Key))
+		{
+			//回旋（折返时已清空记录 → 去/返各 1 次）与无限穿透（间隙变位贯穿）：同一目标只结算一次，避免子步重复命中
+			continue;
 		}
 		LastHitTime.FindOrAdd(Key) = Now;
 

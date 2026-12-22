@@ -98,19 +98,34 @@ void AC_GlyphSummonActor::InitSummon(const FGlyphSummonParams& InParams, UC_Glyp
 	//召唤体初始化继承施法者阵营
 	if (IsValid(InCaster)) TeamId = InCaster->GetTeamId();
 
-	//自带 ASC / AttributeSet：可受击、有生命
+	//ASC 初始化、血量与外观放到 BeginPlay（SpawnActorDeferred 阶段 ASC 尚未收集 AttributeSet，在此 SetMaxHealth 会 ensure 且不生效）
+}
+
+void AC_GlyphSummonActor::BeginPlay()
+{
+	Super::BeginPlay();
+
 	if (IsValid(AbilitySystemComponent))
 	{
 		AbilitySystemComponent->InitAbilityActorInfo(this, this);
 	}
-	if (UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet()))
+
+	//仅嘲讽泥偶需要生命值（可被摧毁 / L3 被毁爆炸）；冲撞与投石泥偶不设血量、不显示血条
+	if (Params.Mode == EGlyphSummonMode::Taunt)
 	{
-		const float MaxHealth = FMath::Max(1.f, Params.MaxHealth);
-		Attributes->SetMaxHealth(MaxHealth);
-		Attributes->SetHealth(MaxHealth);
+		if (UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet()))
+		{
+			//此时 ASC 已完成 InitializeComponent 收集 AttributeSet，Init* 直接写基础值
+			const float MaxHealth = FMath::Max(1.f, Params.MaxHealth);
+			Attributes->InitMaxHealth(MaxHealth);
+			Attributes->InitHealth(MaxHealth);
+		}
 	}
 
-	//灰盒美术（C++ 实现）：默认灰盒外观
+	//体型：按等级 小 / 中 / 大（Actor 缩放，外观与胶囊一起缩放）
+	SetActorScale3D(FVector(FMath::Clamp(Params.BodyScale, 0.1f, 3.f)));
+
+	//灰盒美术（C++ 实现）：默认灰盒外观（组件已注册后统一构建）
 	ApplyDefaultVisual();
 }
 
@@ -199,25 +214,45 @@ void AC_GlyphSummonActor::TickCharge(float DeltaSeconds)
 	if (Distance <= KINDA_SMALL_NUMBER) return;
 	const FVector Direction = ToTarget / Distance;
 
-	//冲撞（12m/s，带碰撞扫掠）
-	const float Step = FMath::Max(0.f, Params.ChargeSpeed * DeltaSeconds);
-	if (!SetActorLocation(GetActorLocation() + Direction * Step, /*bSweep*/true))
-	{
-		//撞墙消失
-		FinishSummon();
-		return;
-	}
-	SetActorRotation(FRotator(0.f, Direction.Rotation().Yaw, 0.f));
-
-	//接触判定：命中结算一次，L3 首次撞击分裂，随后消失
-	constexpr float ContactDistance = 110.f;
-	if (FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()) <= ContactDistance)
+	//撞击结算：命中伤害一次，L3 首次撞击分裂，随后销毁自身
+	auto DoImpact = [this, Target]()
 	{
 		ApplySummonDamage(Target);
 		//灰盒美术（§8.1 D4）：冲撞命中表现钩子
 		BP_OnVisualEvent(FName(TEXT("Hit")));
 		SpawnSplitCharges();
 		FinishSummon();
+	};
+	constexpr float ContactDistance = 110.f;
+
+	//已贴身：直接结算（先于扫掠判定，避免被目标胶囊挡住扫掠而直接消失、不造成伤害）
+	if (Distance <= ContactDistance)
+	{
+		DoImpact();
+		return;
+	}
+
+	//冲撞（12m/s，带碰撞扫掠）
+	const float Step = FMath::Max(0.f, Params.ChargeSpeed * DeltaSeconds);
+	if (!SetActorLocation(GetActorLocation() + Direction * Step, /*bSweep*/true))
+	{
+		//被挡：紧贴目标则按撞击结算；否则视为撞墙消失
+		if (FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()) <= ContactDistance + 100.f)
+		{
+			DoImpact();
+		}
+		else
+		{
+			FinishSummon();
+		}
+		return;
+	}
+	SetActorRotation(FRotator(0.f, Direction.Rotation().Yaw, 0.f));
+
+	//移动后接触判定
+	if (FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()) <= ContactDistance)
+	{
+		DoImpact();
 	}
 }
 
@@ -238,6 +273,7 @@ void AC_GlyphSummonActor::SpawnSplitCharges()
 		Split.Damage = Params.SplitDamage;
 		Split.IdleExpire = Params.SplitIdleExpire;
 		Split.SplitCount = 0;
+		Split.BodyScale = Params.BodyScale * 0.6f;   //小撞击：明显小于本体（避免被看成"没销毁"）
 		G->SpawnSummon(Split);
 	}
 }
@@ -265,18 +301,24 @@ void AC_GlyphSummonActor::FireVolley()
 	//灰盒美术（§8.1 D4）：齐射表现钩子
 	BP_OnVisualEvent(FName(TEXT("Fire")));
 
-	//每臂 1 枚投射物：目标按 DistributeTargets（先每候选 1 个，多余随机分配到已有目标）
-	const TArray<AActor*> Targets = G->DistributeTargets(Candidates, FMath::Max(1, Params.Arms));
-	for (AActor* Target : Targets)
+	//齐射：每个手臂同时发射 1 枚（共 Arms 枚）；目标按 DistributeTargets 分配（候选不足时多余手臂补发到已有目标）
+	//各臂从自己的手臂点（顶部小球位置）出弹，避免多臂同点同向叠在一起看起来只有 1 发
+	const int32 Arms = FMath::Clamp(GetSummonArms(), 1, 3);
+	const TArray<AActor*> Targets = G->DistributeTargets(Candidates, Arms);
+	for (int32 ArmIndex = 0; ArmIndex < Targets.Num(); ++ArmIndex)
 	{
+		AActor* Target = Targets[ArmIndex];
 		if (!IsValid(Target)) continue;
-		FVector Direction = Target->GetActorLocation() - GetActorLocation();
+
+		const FVector LocalArmOffset(0.f, (ArmIndex - (Arms - 1) * 0.5f) * 32.f, 66.f);
+		const FVector ArmOrigin = GetActorLocation() + GetActorTransform().TransformVector(LocalArmOffset);
+		FVector Direction = Target->GetActorLocation() - ArmOrigin;
 		Direction.Z = 0.f;
 		if (!Direction.Normalize()) Direction = GetActorForwardVector();
 
 		FGlyphProjectileParams Projectile;
 		Projectile.Motion = EGlyphProjectileMotion::Linear;
-		Projectile.Origin = GetActorLocation() + Direction * 60.f;
+		Projectile.Origin = ArmOrigin + Direction * 40.f;
 		Projectile.Direction = Direction;
 		Projectile.Speed = Params.ProjectileSpeed;
 		Projectile.Range = Params.ProjectileRange;
@@ -377,7 +419,7 @@ void AC_GlyphSummonActor::ApplyDefaultVisual()
 
 	ApplyBodyMID(MeshComponent, 2.2f);
 
-	const float HalfHeight = IsValid(GetCapsuleComponent()) ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.f;
+	const float HalfHeight = IsValid(GetCapsuleComponent()) ? GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 88.f;
 
 	//模式标记：Charge = 前向锥；Turret = 顶部按手臂数显示 1~3 个小球；Taunt = 脚下环（Scale = 2×TauntRadius/100）
 	if (Params.Mode == EGlyphSummonMode::Charge)
@@ -400,8 +442,8 @@ void AC_GlyphSummonActor::ApplyDefaultVisual()
 		{
 			if (!IsValid(Orbs[Index]) || Index >= Arms) continue;
 			Orbs[Index]->SetVisibility(true);
-			Orbs[Index]->SetRelativeLocation(FVector(0.f, (Index - (Arms - 1) * 0.5f) * 24.f, 61.f));
-			Orbs[Index]->SetRelativeScale3D(FVector(0.3f));
+			Orbs[Index]->SetRelativeLocation(FVector(0.f, (Index - (Arms - 1) * 0.5f) * 32.f, 66.f));
+			Orbs[Index]->SetRelativeScale3D(FVector(0.36f));
 			ApplyBodyMID(Orbs[Index], 2.6f);
 		}
 	}
@@ -417,22 +459,25 @@ void AC_GlyphSummonActor::ApplyDefaultVisual()
 		}
 	}
 
-	//头顶血条：深色底板 + 随生命缩放的填充（沿角色前方为长轴，填充从左向右缩短）
-	if (IsValid(HealthBarBack))
+	//头顶血条：只有嘲讽泥偶有生命值（冲撞 / 投石泥偶不显示血条）
+	if (Params.Mode == EGlyphSummonMode::Taunt)
 	{
-		HealthBarBack->SetVisibility(true);
-		HealthBarBack->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight + 30.f));
-		HealthBarBack->SetRelativeScale3D(FVector(0.9f, 0.12f, 0.04f));
-		GreyVfx::MakeGreyMID(HealthBarBack, EGreyMaterialKind::Opaque, FLinearColor(0.04f, 0.04f, 0.04f), 1.f, 0.2f);
+		if (IsValid(HealthBarBack))
+		{
+			HealthBarBack->SetVisibility(true);
+			HealthBarBack->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight + 30.f));
+			HealthBarBack->SetRelativeScale3D(FVector(0.9f, 0.12f, 0.04f));
+			GreyVfx::MakeGreyMID(HealthBarBack, EGreyMaterialKind::Opaque, FLinearColor(0.04f, 0.04f, 0.04f), 1.f, 0.2f);
+		}
+		if (IsValid(HealthBarFill))
+		{
+			HealthBarFill->SetVisibility(true);
+			HealthBarFill->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight + 31.f));
+			HealthBarFill->SetRelativeScale3D(FVector(0.86f, 0.08f, 0.05f));
+			FillMID = GreyVfx::MakeGreyMID(HealthBarFill, EGreyMaterialKind::Opaque, FLinearColor(0.2f, 0.9f, 0.25f), 1.f, 1.5f);
+		}
+		bHealthBarVisible = true;
 	}
-	if (IsValid(HealthBarFill))
-	{
-		HealthBarFill->SetVisibility(true);
-		HealthBarFill->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight + 31.f));
-		HealthBarFill->SetRelativeScale3D(FVector(0.86f, 0.08f, 0.05f));
-		FillMID = GreyVfx::MakeGreyMID(HealthBarFill, EGreyMaterialKind::Opaque, FLinearColor(0.2f, 0.9f, 0.25f), 1.f, 1.5f);
-	}
-	bHealthBarVisible = true;
 }
 
 void AC_GlyphSummonActor::UpdateVisual(float DeltaSeconds)
@@ -444,27 +489,30 @@ void AC_GlyphSummonActor::UpdateVisual(float DeltaSeconds)
 	//受击闪白计时
 	if (HitFlashTime > 0.f) HitFlashTime = FMath::Max(0.f, HitFlashTime - DeltaSeconds);
 
-	//血条 + 受击检测（血量下降 → 0.12s 闪白）
-	if (const UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet()))
+	//血条 + 受击检测（血量下降 → 0.12s 闪白）；只有带血条的嘲讽泥偶处理
+	if (bHealthBarVisible)
 	{
-		const float MaxHealth = FMath::Max(1.f, Attributes->GetMaxHealth());
-		const float Health = Attributes->GetHealth();
-		if (LastHealth < 0.f) LastHealth = Health;
-		if (Health < LastHealth - KINDA_SMALL_NUMBER) HitFlashTime = 0.12f;
-		LastHealth = Health;
+		if (const UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet()))
+		{
+			const float MaxHealth = FMath::Max(1.f, Attributes->GetMaxHealth());
+			const float Health = Attributes->GetHealth();
+			if (LastHealth < 0.f) LastHealth = Health;
+			if (Health < LastHealth - KINDA_SMALL_NUMBER) HitFlashTime = 0.12f;
+			LastHealth = Health;
 
-		const float Fraction = FMath::Clamp(Health / MaxHealth, 0.f, 1.f);
-		if (IsValid(HealthBarFill))
-		{
-			const float HalfHeight = IsValid(GetCapsuleComponent()) ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 88.f;
-			HealthBarFill->SetRelativeScale3D(FVector(FMath::Max(0.001f, 0.86f * Fraction), 0.08f, 0.05f));
-			HealthBarFill->SetRelativeLocation(FVector(-43.f + 43.f * Fraction, 0.f, HalfHeight + 31.f));
-		}
-		if (IsValid(FillMID))
-		{
-			//绿→红
-			FillMID->SetVectorParameterValue(TEXT("Color"),
-				FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.15f, 0.1f), FLinearColor(0.2f, 0.9f, 0.25f), Fraction));
+			const float Fraction = FMath::Clamp(Health / MaxHealth, 0.f, 1.f);
+			if (IsValid(HealthBarFill))
+			{
+				const float HalfHeight = IsValid(GetCapsuleComponent()) ? GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 88.f;
+				HealthBarFill->SetRelativeScale3D(FVector(FMath::Max(0.001f, 0.86f * Fraction), 0.08f, 0.05f));
+				HealthBarFill->SetRelativeLocation(FVector(-43.f + 43.f * Fraction, 0.f, HalfHeight + 31.f));
+			}
+			if (IsValid(FillMID))
+			{
+				//绿→红
+				FillMID->SetVectorParameterValue(TEXT("Color"),
+					FLinearColor::LerpUsingHSV(FLinearColor(1.f, 0.15f, 0.1f), FLinearColor(0.2f, 0.9f, 0.25f), Fraction));
+			}
 		}
 	}
 

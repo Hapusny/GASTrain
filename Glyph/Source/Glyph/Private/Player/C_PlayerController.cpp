@@ -10,6 +10,7 @@
 #include "Player/C_PlayerCharacter.h"
 #include "UI/C_UIComponent.h"
 #include "Map/C_GameMode.h"
+#include "Test/C_TestRangeGameMode.h"
 #include "Kismet/GameplayStatics.h"
 
 void AC_PlayerController::SetupInputComponent()
@@ -183,6 +184,13 @@ void AC_PlayerController::Menu()
 		return;
 	}
 
+	//测试关卡：菜单键（Tab）切换底部 6 格编辑模式，不打开库存菜单
+	if (Cast<AC_TestRangeGameMode>(UGameplayStatics::GetGameMode(this)))
+	{
+		ToggleTestRangeEditMode();
+		return;
+	}
+
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (!IsValid(PlayerCharacter))return;
 	UC_UIComponent* UIComponent = PlayerCharacter->UIComponent;
@@ -205,6 +213,30 @@ void AC_PlayerController::Menu()
 	}
 }
 
+bool AC_PlayerController::ToggleTestRangeEditMode()
+{
+	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (!IsValid(PlayerCharacter))return false;
+	UC_UIComponent* UIComponent = PlayerCharacter->UIComponent;
+	if (!IsValid(UIComponent))return false;
+
+	//复用 bLookingMenu：编辑中屏蔽三槽输入与视角（与库存菜单一致，仍允许移动）
+	bLookingMenu = !bLookingMenu;
+	UIComponent->SetTestRangeEditMode(bLookingMenu);
+	SetShowMouseCursor(bLookingMenu);
+	if (bLookingMenu)
+	{
+		FInputModeGameAndUI InputMode;
+		SetInputMode(InputMode);
+	}
+	else
+	{
+		FInputModeGameOnly InputMode;
+		SetInputMode(InputMode);
+	}
+	return true;
+}
+
 void AC_PlayerController::ActivateAbility(const FGameplayTag& AbilityTag) const
 {
 	if (bLookingMenu || IsPlayerDeathPhase())return;
@@ -212,5 +244,12 @@ void AC_PlayerController::ActivateAbility(const FGameplayTag& AbilityTag) const
 	if (!IsValid(PlayerCharacter))return;
 	UAbilitySystemComponent* ASC = PlayerCharacter->GetAbilitySystemComponent();
 	if (!IsValid(ASC))return;
+
+	//测试关卡无 CD 兜底：旧 BP 刻印类仍可能在蓝图 ApplyCooldown 里施加冷却 GE —— 激活前清掉现有冷却，保证可立即再次激活
+	if (UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent)
+	{
+		if (GIC->IsIgnoringCooldown())GIC->ClearCooldownEffects();
+	}
+
 	ASC->TryActivateAbilitiesByTag(AbilityTag.GetSingleTagContainer());
 }

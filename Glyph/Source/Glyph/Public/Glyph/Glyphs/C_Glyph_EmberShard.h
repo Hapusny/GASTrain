@@ -83,6 +83,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|EmberShard")
 	float VariantDustSpacing = 60.f;
 
+	//变位沿轨迹生成的粉尘半径（cm；比技能粉尘小）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|EmberShard")
+	float VariantDustRadius = 45.f;
+
 	//分级结构参数（索引 0/1/2 = L1/L2/L3）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|EmberShard")
 	TArray<FEmberShardLevelParams> LevelParams;
@@ -92,5 +96,5 @@ private:
 	void DoSpawnDust();
 	void DoBlast();
 	void DoRoll();
-	void SpawnDustAt(const FVector& Location);
+	void SpawnDustAt(const FVector& Location, float Radius = -1.f);
 };

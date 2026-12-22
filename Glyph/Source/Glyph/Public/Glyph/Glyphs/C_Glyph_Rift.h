@@ -44,6 +44,16 @@ public:
 	virtual FGlyphConfigurationContext PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context) override;
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
 
+	//技能分段（连段）：第二/三段由技能键在窗口内推进
+	virtual void ExecuteComboStage(int32 StageIndex) override;
+
+	//技能每段输入窗口（秒）与最后一段收尾时长（秒）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Rift")
+	float SkillComboWindow = 0.9f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Rift")
+	float SkillComboRecover = 0.25f;
+
 	//技能 L3 强普：窗口时长（秒）、伤害 / 距离取 SpawnActorContext.Damage / CollisionSize.X（3m）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Rift")
 	float StrongAttackWindow = 0.4f;

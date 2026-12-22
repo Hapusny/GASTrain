@@ -3,6 +3,7 @@
 
 #include "Glyph/Glyphs/C_Glyph_Soak.h"
 #include "Ability/C_AttributeSet.h"
+#include "Glyph/VFX/GreyVfx.h"
 
 UC_Glyph_Soak::UC_Glyph_Soak()
 {
@@ -132,6 +133,25 @@ void UC_Glyph_Soak::DoLaserTick()
 		}
 		ApplyDamageToTarget(Targets[BeamIndex], RunningConfiguration.Damage * Scale, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
 	}
+
+	//激光连线表现：从玩家位置到每个命中目标各一条线（不再画固定朝前的短线；无目标不画）
+	const FLinearColor BeamColor = GreyVfx::GetGlyphColor(this);
+	const FVector BeamFrom = GetOwnerLocation();
+	for (AActor* Target : Targets)
+	{
+		if (!IsValid(Target)) continue;
+		GreyVfx::SpawnBeamAt(GetWorld(), BeamFrom, Target->GetActorLocation(), BeamColor, 24.f, 0.6f, 0.2f);
+	}
+}
+
+void UC_Glyph_Soak::OnSlotInputReleased(EGlyphType SlotType)
+{
+	//普攻为按住引导：松开按键立即结束引导（按住满 2s 则照常走完过载后自动结束）
+	if (GlyphType != EGlyphType::AttackBase || SlotType != EGlyphType::AttackBase) return;
+	if (!IsExecutionValid()) return;
+
+	StopTimeline();
+	EndAction();
 }
 
 void UC_Glyph_Soak::DoHeal()

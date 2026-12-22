@@ -180,6 +180,24 @@ namespace GreyVfx
 		return Fx;
 	}
 
+	AC_GreyFxActor* SpawnBeamAt(UWorld* World, const FVector& From, const FVector& To, const FLinearColor& Color, float Width, float Opacity, float Duration)
+	{
+		if (!IsEnabled() || !IsValid(World)) return nullptr;
+		const FVector Delta = To - From;
+		const float Length = Delta.Size();
+		if (Length <= KINDA_SMALL_NUMBER) return nullptr;
+
+		FGreyFxParams Params;
+		Params.Color = Color;
+		Params.Length = Length;
+		Params.Width = Width;
+		Params.Opacity = Opacity;
+		Params.Duration = Duration;
+		AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), FTransform(Delta.Rotation(), From));
+		if (IsValid(Fx)) Fx->Setup(EGreyFxStyle::Line, Params);
+		return Fx;
+	}
+
 	AC_GreyFxActor* SpawnBurst(UWorld* World, const FVector& Center, const FLinearColor& Color, float Radius, float Opacity, float Duration)
 	{
 		if (!IsEnabled() || !IsValid(World)) return nullptr;
@@ -351,31 +369,21 @@ namespace GreyVfx
 			{
 				SpawnBurst(World, Ground, Color, FMath::Max(100.f, Cfg.CollisionSize.X), 0.55f, 0.3f);
 			}
-			else if (EventName == FName(TEXT("Roll")))
-			{
-				SpawnLine(Caster, Forward, Color, FMath::Max(50.f, Cfg.MoveFactor), 60.f, 0.55f, 0.3f);
-			}
 			return;
 		}
 		if (GlyphID == FName(TEXT("Dewdrop")))
 		{
+			//隐身形体球改为 UC_GreyVfxComponent 按 Invisible 状态驱动（破隐立即消失），这里不再生成
 			if (EventName == FName(TEXT("Merge")))
 			{
 				SpawnBurst(World, Ground, Color, 150.f, 0.55f, 0.3f);
-			}
-			else if (EventName == FName(TEXT("Stealth")))
-			{
-				SpawnShieldSphere(Caster, Color, 80.f, 0.3f, FMath::Max(0.1f, Cfg.EffectTime));
 			}
 			return;
 		}
 		if (GlyphID == FName(TEXT("Soak")))
 		{
-			if (EventName == FName(TEXT("LaserTick")))
-			{
-				SpawnLine(Caster, Forward, Color, 300.f, 24.f, 0.6f, 0.15f);
-			}
-			else if (EventName == FName(TEXT("Overload")))
+			//LaserTick 的连线表现由 UC_Glyph_Soak::DoLaserTick 按命中目标逐道 SpawnBeamAt 播放，这里不再画固定朝前的短线
+			if (EventName == FName(TEXT("Overload")))
 			{
 				SpawnBurst(World, Ground, Color, 120.f, 0.55f, 0.3f);
 			}
@@ -394,10 +402,7 @@ namespace GreyVfx
 		}
 		if (GlyphID == FName(TEXT("Zephyr")))
 		{
-			if (EventName == FName(TEXT("Leap")))
-			{
-				SpawnLine(Caster, Forward, Color, FMath::Max(50.f, Cfg.MoveFactor), 60.f, 0.55f, 0.25f);
-			}
+			//位移腾跃不播轨迹线
 			return;
 		}
 		if (GlyphID == FName(TEXT("Rift")))
@@ -417,10 +422,10 @@ namespace GreyVfx
 				SpawnHitSpark(World, Caster->GetActorLocation(), Color, 1.5f);
 				SpawnLine(Caster, Forward, Color, 300.f, 60.f, 0.65f, 0.2f);
 			}
-			else if (EventName == FName(TEXT("Blink")))
+			else if (EventName == FName(TEXT("BlinkStart")))
 			{
-				SpawnHitSpark(World, Caster->GetActorLocation(), Color, 1.f);
-				SpawnLine(Caster, Forward, Color, FMath::Max(50.f, Cfg.MoveFactor), 60.f, 0.6f, 0.15f);
+				//间隙位移：起始点一个短暂小圈（不播轨迹线；BlinkStart 在 DoBlink 传送前通知，取传送前的位置）
+				SpawnChargeRing(World, Ground, Color, 90.f, 0.25f);
 			}
 			return;
 		}
@@ -472,10 +477,7 @@ namespace GreyVfx
 		}
 		if (GlyphID == FName(TEXT("Terracotta")))
 		{
-			if (EventName == FName(TEXT("Flip")))
-			{
-				SpawnLine(Caster, -Forward, Color, FMath::Max(50.f, Cfg.MoveFactor), 60.f, 0.55f, 0.25f);
-			}
+			//位移后翻（Flip）不播轨迹线
 			return;
 		}
 		if (GlyphID == FName(TEXT("TideMist")))
@@ -507,19 +509,13 @@ namespace GreyVfx
 				SpawnArc(Caster, Color, 200.f, 90.f, 0.5f, 0.2f);
 				SpawnBurst(World, Ground, Color, 120.f, 0.5f, 0.3f);
 			}
-			else if (EventName == FName(TEXT("Backfly")))
-			{
-				SpawnLine(Caster, -Forward, Color, FMath::Max(50.f, Cfg.MoveFactor), 60.f, 0.55f, 0.25f);
-			}
+			//位移后飞（Backfly）不播轨迹线：音爆由 Blast 弧 + 环表现
 			return;
 		}
 		if (GlyphID == FName(TEXT("BeaconFire")))
 		{
-			if (EventName == FName(TEXT("Leap")))
-			{
-				SpawnLine(Caster, -Forward, Color, 300.f, 60.f, 0.55f, 0.25f);
-			}
-			else if (EventName == FName(TEXT("Missile")))
+			//位移后跃（Leap）不播轨迹线
+			if (EventName == FName(TEXT("Missile")))
 			{
 				SpawnBurst(World, Ground, Color, 80.f, 0.55f, 0.3f);
 			}

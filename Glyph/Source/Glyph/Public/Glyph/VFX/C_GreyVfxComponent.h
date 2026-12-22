@@ -27,11 +27,19 @@ public:
 
 private:
 	void UpdateChargeHalo(AC_BaseCharacter* OwnerCharacter);
+	void UpdateStealthSphere(AC_BaseCharacter* OwnerCharacter);
 	void UpdateStackPips(AC_BaseCharacter* OwnerCharacter);
 	void DestroyPips();
 
 	UPROPERTY(Transient)
 	TObjectPtr<AC_GreyFxActor> ChargeHalo;
+
+	//隐身状态球（随 Invisible 状态开/关：破隐立刻消失）
+	UPROPERTY(Transient)
+	TObjectPtr<AC_GreyFxActor> StealthSphere;
+
+	//最近一次蓄力指示色（取正在蓄力刻印的元素色；松开/蓄满亮闪沿用）
+	FLinearColor ChargeColor = FLinearColor(0.1f, 0.45f, 1.0f);
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AC_GreyFxActor>> StackPips;

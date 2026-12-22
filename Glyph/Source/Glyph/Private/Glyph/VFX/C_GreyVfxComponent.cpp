@@ -33,6 +33,7 @@ void UC_GreyVfxComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	if (!IsValid(OwnerCharacter)) return;
 
 	UpdateChargeHalo(OwnerCharacter);
+	UpdateStealthSphere(OwnerCharacter);
 	UpdateStackPips(OwnerCharacter);
 }
 
@@ -40,8 +41,29 @@ void UC_GreyVfxComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (IsValid(ChargeHalo)) ChargeHalo->Destroy();
 	ChargeHalo = nullptr;
+	if (IsValid(StealthSphere)) StealthSphere->Destroy();
+	StealthSphere = nullptr;
 	DestroyPips();
 	Super::EndPlay(EndPlayReason);
+}
+
+void UC_GreyVfxComponent::UpdateStealthSphere(AC_BaseCharacter* OwnerCharacter)
+{
+	//隐身形体球：随 Invisible 状态开/关（攻击/受击提前破隐时立即消失，不再等原时长自然过期）
+	const bool bInvisible = OwnerCharacter->HasStatus(EGlyphStatusType::Invisible);
+	if (bInvisible)
+	{
+		if (!IsValid(StealthSphere))
+		{
+			//Duration 0：不自动销毁，由状态驱动移除
+			StealthSphere = GreyVfx::SpawnShieldSphere(OwnerCharacter, GreyVfx::GetElementColor(EGlyphAttribute::Water), 80.f, 0.3f, 0.f);
+		}
+	}
+	else if (IsValid(StealthSphere))
+	{
+		StealthSphere->Destroy();
+		StealthSphere = nullptr;
+	}
 }
 
 void UC_GreyVfxComponent::UpdateChargeHalo(AC_BaseCharacter* OwnerCharacter)
@@ -52,10 +74,14 @@ void UC_GreyVfxComponent::UpdateChargeHalo(AC_BaseCharacter* OwnerCharacter)
 
 	if (bCharging)
 	{
-		//蓄力 Halo：水色固定，Progress 0→1 径向填充 + 内收 + 提亮（§2 蓄力插值规则）
+		//蓄力 Halo：颜色取正在蓄力刻印的元素色（露珠=水、沉砾=土…），Progress 0→1 径向填充 + 内收 + 提亮（§2 蓄力插值规则）
+		const UC_GlyphBase* ChargingGlyph = IsValid(Inventory) ? Inventory->GetChargingGlyph() : nullptr;
+		ChargeColor = IsValid(ChargingGlyph)
+			? GreyVfx::GetGlyphColor(ChargingGlyph)
+			: GreyVfx::GetElementColor(EGlyphAttribute::Water);
 		if (!IsValid(ChargeHalo))
 		{
-			ChargeHalo = GreyVfx::SpawnHalo(OwnerCharacter, GreyVfx::GetElementColor(EGlyphAttribute::Water));
+			ChargeHalo = GreyVfx::SpawnHalo(OwnerCharacter, ChargeColor);
 		}
 		if (IsValid(ChargeHalo)) ChargeHalo->SetProgress(Progress);
 	}
@@ -66,12 +92,12 @@ void UC_GreyVfxComponent::UpdateChargeHalo(AC_BaseCharacter* OwnerCharacter)
 			ChargeHalo->Destroy();
 			ChargeHalo = nullptr;
 		}
-		//蓄满 / 松开瞬间（IsCharging 真→假）亮闪一次，环扩一圈
+		//蓄满 / 松开瞬间（IsCharging 真→假）亮闪一次，环扩一圈（颜色沿用本次蓄力色）
 		if (bWasCharging)
 		{
 			if (UWorld* World = OwnerCharacter->GetWorld())
 			{
-				GreyVfx::SpawnBurst(World, GreyVfx::GetGroundPoint(OwnerCharacter), GreyVfx::GetElementColor(EGlyphAttribute::Water), 120.f, 0.75f, 0.25f);
+				GreyVfx::SpawnBurst(World, GreyVfx::GetGroundPoint(OwnerCharacter), ChargeColor, 120.f, 0.75f, 0.25f);
 			}
 		}
 	}

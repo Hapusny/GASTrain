@@ -7,8 +7,10 @@
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Character/C_BaseCharacter.h"
 #include "Ability/C_GameplayAbility.h"
+#include "Ability/C_Tags.h"
 #include "Engine/World.h"
 #include "Glyph/C_FusedGlyph.h"
+#include "Glyph/VFX/GreyVfx.h"
 #include "GlyphLog.h"
 #include "HAL/PlatformTime.h"
 #include "Map/C_GameMode.h"
@@ -56,6 +58,7 @@ UC_GlyphInventoryComponent::UC_GlyphInventoryComponent()
 	PrimaryComponentTick.bCanEverTick = true;
 
 	GlyphInventory.Reserve(MaxGlyphInventorySize);
+	DirectSlotGlyphs.Init(nullptr, 7);
 	AttackSlot.Init(nullptr, 2);
 	SkillSlot.Init(nullptr, 2);
 	MoveSlot.Init(nullptr, 2);
@@ -196,6 +199,115 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 	BindGlyph();
 }
 
+//---- 测试关卡：沙盒直放（不经 8 格库容；同一刻印可放多格，各格独立实例）----
+
+UC_GlyphBase* UC_GlyphInventoryComponent::SetSlotGlyphDirect(EGlyphType SlotType, TSubclassOf<UC_GlyphBase> GlyphClass, int32 Level)
+{
+	if (SlotType == EGlyphType::None || !IsValidSlotStateIndex(SlotType)) {
+		UE_LOG(LogGlyph, Warning, TEXT("SetSlotGlyphDirect rejected: invalid slot type %d"), static_cast<int32>(SlotType));
+		return nullptr;
+	}
+	if (!GlyphClass) {
+		UE_LOG(LogGlyph, Warning, TEXT("SetSlotGlyphDirect rejected: GlyphClass is null (Slot=%s)"), *GlyphTypeToString(SlotType));
+		return nullptr;
+	}
+
+	//正在执行的旧刻印先打断（结束 Ability 并清理计时器 / 蓄力 / 时间轴）
+	UC_GlyphBase* OldGlyph = SlotContent(0, SlotType);
+	if (IsValid(OldGlyph) && IsGlyphExecuting(OldGlyph)) {
+		OldGlyph->InterruptExecution();
+	}
+
+	UC_GlyphBase* NewGlyph = CreateConfiguredGlyph(GlyphClass, Level, TArray<FGlyphAffix>());
+	if (!IsValid(NewGlyph)) {
+		UE_LOG(LogGlyph, Warning, TEXT("SetSlotGlyphDirect failed: could not create instance (Class=%s)"), *GetNameSafe(GlyphClass.Get()));
+		return nullptr;
+	}
+	NewGlyph->GlyphType = SlotType;
+
+	UnbindGlyph();
+
+	//旧内容：库容内刻印只解除放置（留在库容）；沙盒实例丢弃并标记销毁
+	UC_GlyphBase* Previous = SlotContent(2, SlotType, NewGlyph);
+	const FString PreviousID = IsValid(Previous) ? Previous->GetGlyphID().ToString() : FString(TEXT("None"));
+	if (IsValid(Previous)) {
+		Previous->GlyphType = EGlyphType::None;
+		if (!IsGlyphInInventory(Previous))Previous->MarkAsGarbage();
+	}
+
+	DirectSlotGlyphs[static_cast<int32>(SlotType)] = NewGlyph;
+
+	BindGlyph();
+
+	OnGlyphTypeChange.Broadcast(SlotType, NewGlyph->GlyphName, EGlyphType::None);
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph slot direct-set: ID=%s Lv%d -> %s (replaced=%s)"),
+		*NewGlyph->GetGlyphID().ToString(), NewGlyph->CurrentLevel, *GlyphTypeToString(SlotType), *PreviousID);
+	return NewGlyph;
+}
+
+void UC_GlyphInventoryComponent::ClearSlotDirect(EGlyphType SlotType)
+{
+	if (SlotType == EGlyphType::None || !IsValidSlotStateIndex(SlotType)) {
+		UE_LOG(LogGlyph, Warning, TEXT("ClearSlotDirect rejected: invalid slot type %d"), static_cast<int32>(SlotType));
+		return;
+	}
+
+	UC_GlyphBase* OldGlyph = SlotContent(0, SlotType);
+	if (!IsValid(OldGlyph))return;
+
+	if (IsGlyphExecuting(OldGlyph)) {
+		OldGlyph->InterruptExecution();
+		OldGlyph = SlotContent(0, SlotType);
+		if (!IsValid(OldGlyph))return;
+	}
+
+	const FName OldName = OldGlyph->GlyphName;
+	const FString OldID = OldGlyph->GetGlyphID().ToString();
+
+	UnbindGlyph();
+	SlotContent(1, SlotType);
+	OldGlyph->GlyphType = EGlyphType::None;
+	if (!IsGlyphInInventory(OldGlyph))OldGlyph->MarkAsGarbage();
+	DirectSlotGlyphs[static_cast<int32>(SlotType)] = nullptr;
+	BindGlyph();
+
+	OnGlyphTypeChange.Broadcast(EGlyphType::None, OldName, SlotType);
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph slot direct-cleared: %s (was %s)"), *GlyphTypeToString(SlotType), *OldID);
+}
+
+//---- 测试关卡 / 调试：忽略冷却开关 ----
+
+void UC_GlyphInventoryComponent::SetIgnoreCooldown(bool bIgnore)
+{
+	if (bIgnoreCooldown == bIgnore)return;
+	bIgnoreCooldown = bIgnore;
+
+	//开启时立刻清掉正在进行中的冷却（HUD 冷却条随即回到 Ready）
+	if (bIgnoreCooldown)ClearCooldownEffects();
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph cooldown ignore: %s"), bIgnoreCooldown ? TEXT("on") : TEXT("off"));
+}
+
+void UC_GlyphInventoryComponent::ClearCooldownEffects()
+{
+	const AC_BaseCharacter* OwnerCharacter = Cast<AC_BaseCharacter>(GetOwner());
+	UAbilitySystemComponent* ASC = IsValid(OwnerCharacter) ? OwnerCharacter->GetAbilitySystemComponent() : nullptr;
+	if (!IsValid(ASC))return;
+
+	FGameplayTagContainer CooldownTags;
+	CooldownTags.AddTag(CTags::Cooldowns::Attack);
+	CooldownTags.AddTag(CTags::Cooldowns::Skill);
+	CooldownTags.AddTag(CTags::Cooldowns::Move);
+
+	const int32 Removed = ASC->RemoveActiveEffectsWithGrantedTags(CooldownTags);
+	if (Removed > 0)
+	{
+		UE_LOG(LogGlyph, Log, TEXT("Cooldown effects cleared: %d"), Removed);
+	}
+}
+
 void UC_GlyphInventoryComponent::RemoveAllGlyph()
 {
 	//D2-2：整库清空时丢弃 pending（不转残响），并通知 UI 关闭弹窗
@@ -204,6 +316,19 @@ void UC_GlyphInventoryComponent::RemoveAllGlyph()
 			*PendingGlyph->GetGlyphID().ToString());
 		ClearPendingAcquisition();
 		OnGlyphAcquireResolved.Broadcast();
+	}
+
+	//测试关卡：直放槽位一并清空（不转残响）
+	TArray<UC_GlyphBase*> DirectGlyphs;
+	TArray<EGlyphType> DirectGlyphSlots;
+	for (int32 Index = 1; Index < DirectSlotGlyphs.Num(); ++Index) {
+		if (UC_GlyphBase* DirectGlyph = DirectSlotGlyphs[Index]) {
+			if (IsGlyphExecuting(DirectGlyph))DirectGlyph->InterruptExecution();
+			DirectGlyph->GlyphType = EGlyphType::None;
+			DirectGlyphs.Add(DirectGlyph);
+			DirectGlyphSlots.Add(static_cast<EGlyphType>(Index));
+			DirectSlotGlyphs[Index] = nullptr;
+		}
 	}
 
 	//M-04：解绑 → 清空槽位/重置类型 → 清空数组 → 广播 → 标记销毁
@@ -233,7 +358,15 @@ void UC_GlyphInventoryComponent::RemoveAllGlyph()
 		Glyph->MarkAsGarbage();
 	}
 
-	UE_LOG(LogGlyph, Log, TEXT("Glyph inventory cleared: %d glyphs removed"), RemovedGlyphs.Num());
+	for (int32 Index = 0; Index < DirectGlyphs.Num(); ++Index) {
+		UC_GlyphBase* DirectGlyph = DirectGlyphs[Index];
+		if (!IsValid(DirectGlyph))continue;
+		OnGlyphTypeChange.Broadcast(EGlyphType::None, DirectGlyph->GlyphName, DirectGlyphSlots[Index]);
+		DirectGlyph->MarkAsGarbage();
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph inventory cleared: %d glyphs removed, %d direct slots cleared"),
+		RemovedGlyphs.Num(), DirectGlyphs.Num());
 }
 
 UC_GlyphBase* UC_GlyphInventoryComponent::NameToGlyph(FName Name)
@@ -309,6 +442,22 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(VariantGlyph))
 	{
 		VariantForContext = FusedVariant->SecondaryGlyph;
+	}
+
+	//露珠隐身：施放普攻/技能槽即解除隐身（位移槽不解除）；L3 隐身来源 → 本次执行刻印首次伤害 ×1.5（ApplyDamageToTarget 读）
+	ExecuteBase->SetStealthAmbushPending(false);
+	if (SlotType == EGlyphType::AttackBase || SlotType == EGlyphType::SkillBase)
+	{
+		if (AC_BaseCharacter* OwnerCharacter = Cast<AC_BaseCharacter>(GetOwner()))
+		{
+			if (OwnerCharacter->HasStatus(EGlyphStatusType::Invisible))
+			{
+				const bool bAmbush = OwnerCharacter->GetInvisibleSourceLevel() >= 3;
+				OwnerCharacter->ClearStatus(EGlyphStatusType::Invisible);
+				ExecuteBase->SetStealthAmbushPending(bAmbush);
+				UE_LOG(LogGlyph, Verbose, TEXT("Stealth broken by slot %d (ambush=%s)"), static_cast<int32>(SlotType), bAmbush ? TEXT("true") : TEXT("false"));
+			}
+		}
 	}
 
 	//D0-3：统一装配入口；变位 OwningAbility 必须在预处理前赋值
@@ -459,6 +608,18 @@ void UC_GlyphInventoryComponent::TickChargeForSlot(FGlyphSlotRuntimeState& State
 	}
 	else if (State.ChargeIndex >= 0 && (GetWorld()->GetTimeSeconds() - State.IndexChangeTime) >= State.ChargeContext.ChargeContexts[State.ChargeIndex].ChargeTime) {
 		State.ChargeIndex++;
+		//多段蓄力（露珠变位）：完成一段进入下一段时脚下小爆闪（颜色取蓄力配置的元素色），让分段蓄力可见
+		if (State.ChargeIndex > 0 && State.ChargeIndex < State.ChargeContext.ChargeContexts.Num())
+		{
+			if (const AC_BaseCharacter* OwnerCharacter = Cast<AC_BaseCharacter>(GetOwner()))
+			{
+				const EGlyphAttribute ChargeAttribute = State.ChargeContext.DamageAttribute != EGlyphAttribute::None
+					? State.ChargeContext.DamageAttribute
+					: EGlyphAttribute::Water;
+				GreyVfx::SpawnBurst(GetWorld(), GreyVfx::GetGroundPoint(OwnerCharacter),
+					GreyVfx::GetElementColor(ChargeAttribute), 90.f, 0.55f, 0.25f);
+			}
+		}
 		if (State.ChargeGlyph.IsValid() && State.ChargeContext.ChargeContexts.Num() > State.ChargeIndex && IsValid(State.ChargeContext.ChargeContexts[State.ChargeIndex].ChargeMontage)) {
 			State.ChargeMontage = MakeWeakObjectPtr<UAnimMontage>(State.ChargeContext.ChargeContexts[State.ChargeIndex].ChargeMontage);
 			if (State.ChargeMontage.IsValid())PlayChargeMontage(State.ChargeMontage.Get(), State.ChargeContext.MontageRate);
@@ -1243,6 +1404,16 @@ bool UC_GlyphInventoryComponent::IsCharging() const
 	return false;
 }
 
+UC_GlyphBase* UC_GlyphInventoryComponent::GetChargingGlyph() const
+{
+	for (int32 Index = 0; Index < SlotStateCount; ++Index)
+	{
+		const FGlyphSlotRuntimeState& State = SlotStates[Index];
+		if (State.ChargeGlyph.IsValid() && State.ChargeIndex != -1) return State.ChargeGlyph.Get();
+	}
+	return nullptr;
+}
+
 float UC_GlyphInventoryComponent::GetChargeProgress01() const
 {
 	const UWorld* World = GetWorld();
@@ -1530,6 +1701,7 @@ void UC_GlyphInventoryComponent::ApplyChargeRate(FGlyphConfigurationContext& Con
 	Context.SpawnActorContext.Damage *= (Context.ChargeContexts[Index].SpawnActorDamageRate - 1.f) * TimeRate + 1.f;
 	Context.SpawnActorContext.Size *= (Context.ChargeContexts[Index].SpawnActorSizeRate - 1.f) * TimeRate + 1.f;
 	Context.SpawnActorContext.FireSpeed *= (Context.ChargeContexts[Index].SpawnActorSpeedRate - 1.f) * TimeRate + 1.f;
+	Context.SpawnActorContext.Range *= (Context.ChargeContexts[Index].SpawnActorRangeRate - 1.f) * TimeRate + 1.f;
 	Context.EffectTime *= (Context.ChargeContexts[Index].EffectTimeRate - 1.f) * TimeRate + 1.f;
 	Context.MoveFactor *= (Context.ChargeContexts[Index].MoveFactorRate - 1.f) * TimeRate + 1.f;
 

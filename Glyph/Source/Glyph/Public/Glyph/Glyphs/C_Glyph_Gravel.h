@@ -52,6 +52,19 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")
 	float VerticalSpread = 40.f;
 
+	//普攻蓄力：蓄满耗时（秒）与蓄满对箭矢的伤害 / 速度 / 射程倍率（部分蓄力线性）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")
+	float AttackChargeTime = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")
+	float ChargeDamageRate = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")
+	float ChargeSpeedRate = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")
+	float ChargeRangeRate = 3.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")
 	float LateralSpread = 40.f;
 

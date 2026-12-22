@@ -115,6 +115,7 @@ private:
 	bool bReturning = false;
 	float OrbitAngle = 0.f;
 	int32 RemainingPenetrations = 0;
+	float TravelEmitAccumulated = 0.f;
 	bool bExpired = false;
 	bool bPendingDestroy = false;
 	TMap<TWeakObjectPtr<AActor>, double> LastHitTime;
