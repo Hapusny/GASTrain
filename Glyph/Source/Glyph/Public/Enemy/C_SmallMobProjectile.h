@@ -25,7 +25,7 @@ public:
 	AC_SmallMobProjectile();
 
 	void InitProjectile(float InDamage, EGlyphAttribute InAttribute,
-		TSubclassOf<UGameplayEffect> InDamageEffect, AActor* InSource, float InSpeed);
+		TSubclassOf<UGameplayEffect> InDamageEffect, AActor* InSource, float InSpeed, const FLinearColor& InColor = FLinearColor::White);
 
 protected:
 	UFUNCTION()

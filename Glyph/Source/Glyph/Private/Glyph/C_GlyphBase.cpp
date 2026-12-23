@@ -92,6 +92,29 @@ FName UC_GlyphBase::GetGlyphID() const
     return GlyphID.IsNone() ? GlyphName : GlyphID;
 }
 
+void UC_GlyphBase::ApplyAITags(const TArray<FName>& AttackTags, const TArray<FName>& SkillTags, const TArray<FName>& MoveTags)
+{
+    auto AddTags = [](FGameplayTagContainer& Container, const TArray<FName>& TagNames)
+    {
+        for (const FName& TagName : TagNames)
+        {
+            const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(TagName, false);
+            if (Tag.IsValid()) Container.AddTag(Tag);
+        }
+    };
+
+    //三档配置（L1~L3）与 L1 镜像都写入，HUD / AI / Heal 门槛读到一致的标签
+    for (FGlyphLevelConfig& LevelConfig : LevelConfigurations)
+    {
+        AddTags(LevelConfig.Attack.BaseTags, AttackTags);
+        AddTags(LevelConfig.Skill.BaseTags, SkillTags);
+        AddTags(LevelConfig.Move.BaseTags, MoveTags);
+    }
+    AddTags(AttackConfiguration.BaseTags, AttackTags);
+    AddTags(SkillConfiguration.BaseTags, SkillTags);
+    AddTags(MoveConfiguration.BaseTags, MoveTags);
+}
+
 namespace
 {
     //D2-1：变位写入禁止字段按“变位+字段”只 Warning 一次，避免 AI 每帧激活刷屏

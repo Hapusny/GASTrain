@@ -14,6 +14,7 @@ class UGameplayAbility;
 class UAttributeSet;
 class UC_GlyphBase;
 enum class EGlyphType : uint8;
+struct FGlyphConfigurationContext;
 
 //12 枚：状态层状态类型（带数值 / 时长 / 载荷的临时状态一律进状态层，§3.6）
 UENUM(BlueprintType)
@@ -91,6 +92,9 @@ public:
 
 	//D3：槽位激活前门槛；玩家默认放行，刻印怪可覆写（如 Heal 生命检查）
 	virtual bool CanActivateGlyphSlot(EGlyphType SlotType, const UC_GlyphBase* BaseGlyph);
+
+	//敌人开发：刻印运行配置的所有者修正（Boss 特异化：按体型放大范围 / 调整伤害与冷却）；玩家默认不修改
+	virtual void ModifyGlyphRunningContext(EGlyphType SlotType, UC_GlyphBase* ExecuteBase, FGlyphConfigurationContext& Context) {}
 
 	//---- 12 枚：阵营（玩家与玩家侧召唤 = 0，敌人 = 1；召唤体初始化继承施法者）----
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Team")

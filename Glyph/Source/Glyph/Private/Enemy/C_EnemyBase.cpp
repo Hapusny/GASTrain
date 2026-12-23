@@ -3,10 +3,15 @@
 
 #include "Enemy/C_EnemyBase.h"
 #include "Ability/C_AttributeSet.h"
+#include "Ability/C_Tags.h"
+#include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "GameplayEffect.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Map/C_GameMode.h"
 #include "GlyphLog.h"
+#include "Player/C_PlayerCharacter.h"
+#include "UObject/ConstructorHelpers.h"
 
 AC_EnemyBase::AC_EnemyBase()
 {
@@ -17,6 +22,10 @@ AC_EnemyBase::AC_EnemyBase()
 
 	AbilitySystemComponent = CreateDefaultSubobject<UAbilitySystemComponent>("AbilitySystemComponent");
 	AttributeSet = CreateDefaultSubobject<UC_AttributeSet>("AttributeSet");
+
+	//敌人开发：默认伤害 GE（小怪 / Boss 基础攻击对玩家结算用）
+	static ConstructorHelpers::FClassFinder<UGameplayEffect> DamageEffectFinder(TEXT("/Game/Game/AbilitySystem/Effect/GE_Damage"));
+	if (DamageEffectFinder.Succeeded())DefaultAttackDamageEffect = DamageEffectFinder.Class;
 }
 
 UAbilitySystemComponent* AC_EnemyBase::GetAbilitySystemComponent() const
@@ -106,6 +115,40 @@ void AC_EnemyBase::SetElementalResistance(EGlyphAttribute Element, float Value)
 
 	UE_LOG(LogGlyph, Verbose, TEXT("%s resistance set: Element=%d Value=%.3f"),
 		*GetNameSafe(this), static_cast<int32>(Element), ClampedValue);
+}
+
+void AC_EnemyBase::ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> EffectOverride)
+{
+	if (!IsValid(Target))return;
+
+	const TSubclassOf<UGameplayEffect> Effect = IsValid(EffectOverride) ? EffectOverride : DefaultAttackDamageEffect;
+	if (!IsValid(Effect))return;
+
+	UAbilitySystemComponent* TargetASC = Target->GetAbilitySystemComponent();
+	if (!IsValid(TargetASC))return;
+
+	FGameplayEffectContextHandle ContextHandle = TargetASC->MakeEffectContext();
+	ContextHandle.AddSourceObject(this);
+
+	FGameplayEffectSpecHandle SpecHandle = TargetASC->MakeOutgoingSpec(Effect, 1.f, ContextHandle);
+	if (!SpecHandle.IsValid())return;
+
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Damage, FMath::Max(0.f, Damage));
+
+	FGameplayTag ElementTag;
+	switch (Attribute)
+	{
+	case EGlyphAttribute::Fire:  ElementTag = CTags::Datas::Elements::Fire; break;
+	case EGlyphAttribute::Water: ElementTag = CTags::Datas::Elements::Water; break;
+	case EGlyphAttribute::Wind:  ElementTag = CTags::Datas::Elements::Wind; break;
+	case EGlyphAttribute::Soil:  ElementTag = CTags::Datas::Elements::Soil; break;
+	default: break;
+	}
+	if (ElementTag.IsValid())SpecHandle.Data->AddDynamicAssetTag(ElementTag);
+
+	TargetASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+
+	UE_LOG(LogGlyph, Verbose, TEXT("%s hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(Target), Damage);
 }
 
 void AC_EnemyBase::HandleDeath(UClass* MarkedGlyphClass)

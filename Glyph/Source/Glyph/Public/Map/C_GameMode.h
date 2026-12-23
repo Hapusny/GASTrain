@@ -238,6 +238,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	int32 GetEnemyCount()const;
 
+	//敌人开发：小怪群体分离等需要遍历在场敌人（只读）
+	const TArray<TWeakObjectPtr<AC_EnemyBase>>& GetEnemies() const { return Enemys; }
+
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	void RemoveEnemy(AC_EnemyBase* Enemy);
 

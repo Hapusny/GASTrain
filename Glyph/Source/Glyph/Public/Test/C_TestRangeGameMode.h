@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "Enemy/C_SmallMobCharacter.h"
 #include "C_TestRangeGameMode.generated.h"
 
 class AC_TargetDummy;
@@ -82,6 +83,29 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|TestRange")
 	int32 GetKillCount() const { return KillCount; }
 
+	//---- 敌人开发：生成指定类型小怪（Melee/Ranged/Charger/Bomber；不提供 Boss）----
+
+	//生成布点：玩家前方圆心距离 / 环形半径 / 每多一圈的半径增量（6 只一圈，与生成靶子一致）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Mob")
+	float TestMobSpawnAhead = 450.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Mob")
+	float TestMobRingRadius = 150.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Mob")
+	float TestMobRingSpacing = 120.f;
+
+	//在玩家前方环形布点生成一只指定类型的小怪（C++ 小怪子类，几何体外观 + 状态机）
+	UFUNCTION(BlueprintCallable, Category = "C|TestRange")
+	AC_SmallMobCharacter* SpawnTestMob(ESmallMobAttackMode Mode);
+
+	//清除所有由 SpawnTestMob 生成且仍存活的小怪
+	UFUNCTION(BlueprintCallable, Category = "C|TestRange")
+	void ClearTestMobs();
+
+	UFUNCTION(BlueprintPure, Category = "C|TestRange")
+	int32 GetTestMobCount() const;
+
 private:
 	ATargetPoint* FindDummySpawnPoint() const;
 
@@ -101,6 +125,11 @@ private:
 
 	//下一次生成布点序号（0 起；每 6 只进一圈）
 	int32 ExtraDummySpawnIndex = 0;
+
+	//由 SpawnTestMob 生成的小怪（弱引用；死亡/清除后自然失效）与下一次布点序号
+	TArray<TWeakObjectPtr<AC_SmallMobCharacter>> TestMobs;
+
+	int32 TestMobSpawnIndex = 0;
 
 	FVector PendingRespawnLocation = FVector::ZeroVector;
 

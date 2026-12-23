@@ -505,6 +505,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "C|Glyph")
 	FGlyphConfigurationContext RunningConfiguration;
 
+	//敌人开发：给三档配置写入 AI 行为标签（GDD 七标签：Melee/Ranged/AOE/Dash/Escape/Heal/Summon；三档各一组，空数组 = 不写）
+	void ApplyAITags(const TArray<FName>& AttackTags, const TArray<FName>& SkillTags, const TArray<FName>& MoveTags);
+
 	//受击是否中断当前执行（默认 false；岩片盾反/格挡依赖受击且免伤判定，不能被打断）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Glyph")
 	bool bInterruptOnDamaged = false;

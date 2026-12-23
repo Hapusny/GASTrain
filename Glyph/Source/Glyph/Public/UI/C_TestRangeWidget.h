@@ -127,6 +127,9 @@ private:
 	void HandleSpawnDummyClicked();
 
 	UFUNCTION()
+	void HandleSpawnMobClicked(int32 ChoiceIndex);
+
+	UFUNCTION()
 	void HandleToggleNoCdClicked();
 
 	UFUNCTION()
@@ -168,6 +171,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> NoCdText;
+
+	//敌人开发：生成指定类型小怪按钮（近战 / 远程 / 冲锋 / 自爆；ChoiceIndex = ESmallMobAttackMode）
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UC_TestRangeButton>> SpawnMobButtons;
 
 	//弹窗
 	UPROPERTY(Transient)

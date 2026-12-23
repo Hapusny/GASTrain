@@ -6,6 +6,7 @@
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Enemy/C_SmallMobTypes.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "GlyphLog.h"
@@ -220,6 +221,92 @@ int32 AC_TestRangeGameMode::GetExtraDummyCount() const
 	for (const TWeakObjectPtr<AC_TargetDummy>& WeakDummy : ExtraDummies)
 	{
 		if (WeakDummy.IsValid())++Count;
+	}
+	return Count;
+}
+
+//---- 敌人开发：生成指定类型小怪（Melee/Ranged/Charger/Bomber；不提供 Boss）----
+
+AC_SmallMobCharacter* AC_TestRangeGameMode::SpawnTestMob(ESmallMobAttackMode Mode)
+{
+	UWorld* World = GetWorld();
+	if (!IsValid(World))return nullptr;
+
+	//按类型选 C++ 小怪子类（几何体外观 + 状态机，无需 BP）
+	UClass* MobClass = AC_SmallMobMelee::StaticClass();
+	switch (Mode)
+	{
+	case ESmallMobAttackMode::Ranged:  MobClass = AC_SmallMobRanged::StaticClass(); break;
+	case ESmallMobAttackMode::Charger: MobClass = AC_SmallMobCharger::StaticClass(); break;
+	case ESmallMobAttackMode::Bomber:  MobClass = AC_SmallMobBomber::StaticClass(); break;
+	case ESmallMobAttackMode::Melee:
+	default: break;
+	}
+
+	//以玩家前方为圆心环形布点（6 只一圈，每多一圈半径 +TestMobRingSpacing），与生成靶子一致
+	FVector Forward = FVector::ForwardVector;
+	FVector Center = DummyFallbackLocation;
+	if (const APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
+	{
+		Forward = PlayerPawn->GetActorForwardVector();
+		Forward.Z = 0.f;
+		if (!Forward.Normalize())
+		{
+			const AController* Controller = PlayerPawn->GetController();
+			Forward = IsValid(Controller)
+				? FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f).Vector()
+				: FVector::ForwardVector;
+		}
+		Center = PlayerPawn->GetActorLocation() + Forward * TestMobSpawnAhead;
+	}
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
+
+	const int32 Index = TestMobSpawnIndex++;
+	const int32 Ring = Index / 6;
+	const int32 SlotInRing = Index % 6;
+	const float AngleRad = FMath::DegreesToRadians(SlotInRing * 60.f);
+	const float Radius = TestMobRingRadius + Ring * TestMobRingSpacing;
+	const FVector Requested = Center + Right * (FMath::Cos(AngleRad) * Radius) + Forward * (FMath::Sin(AngleRad) * Radius);
+
+	const FVector Location = ResolveDummySpawnLocation(Requested);
+	const FTransform Transform(FRotator(0.f, Forward.Rotation().Yaw, 0.f), Location);
+
+	AC_SmallMobCharacter* Mob = World->SpawnActorDeferred<AC_SmallMobCharacter>(MobClass, Transform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!IsValid(Mob))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("TestRange: test mob spawn failed at %s"), *Location.ToCompactString());
+		return nullptr;
+	}
+	Mob->AttackMode = Mode;
+	Mob->FinishSpawning(Transform);
+
+	TestMobs.Add(Mob);
+	UE_LOG(LogGlyph, Log, TEXT("TestRange: test mob spawned: Type=%d at %s"), static_cast<int32>(Mode), *Location.ToCompactString());
+	return Mob;
+}
+
+void AC_TestRangeGameMode::ClearTestMobs()
+{
+	int32 Removed = 0;
+	for (const TWeakObjectPtr<AC_SmallMobCharacter>& WeakMob : TestMobs)
+	{
+		if (AC_SmallMobCharacter* Mob = WeakMob.Get())
+		{
+			Mob->Destroy();
+			++Removed;
+		}
+	}
+	TestMobs.Reset();
+	TestMobSpawnIndex = 0;
+	UE_LOG(LogGlyph, Log, TEXT("TestRange: cleared %d test mobs"), Removed);
+}
+
+int32 AC_TestRangeGameMode::GetTestMobCount() const
+{
+	int32 Count = 0;
+	for (const TWeakObjectPtr<AC_SmallMobCharacter>& WeakMob : TestMobs)
+	{
+		if (WeakMob.IsValid())++Count;
 	}
 	return Count;
 }

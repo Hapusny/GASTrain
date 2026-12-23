@@ -83,6 +83,9 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 	AttackConfiguration = LevelConfigurations[0].Attack;
 	SkillConfiguration = LevelConfigurations[0].Skill;
 	MoveConfiguration = LevelConfigurations[0].Move;
+
+	//敌人开发：AI 行为标签（GDD 七标签：普攻 / 技能 / 位移）
+	ApplyAITags({ FName(TEXT("Tags.AI.Ranged")) }, { FName(TEXT("Tags.AI.Heal")) }, TArray<FName>());
 }
 
 FGlyphConfigurationContext UC_Glyph_Soak::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)

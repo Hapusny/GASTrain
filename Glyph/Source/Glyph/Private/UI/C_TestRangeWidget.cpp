@@ -15,6 +15,7 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Enemy/C_SmallMobCharacter.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Glyph/VFX/GreyVfx.h"
 #include "GlyphLog.h"
@@ -207,6 +208,35 @@ void UC_TestRangeWidget::BuildWidgetTree()
 			ButtonSlot->SetHorizontalAlignment(HAlign_Fill);
 		}
 
+		//敌人开发：生成指定类型小怪（4 种；Boss 不提供）——编辑模式下可点，点一次生成一只
+		UTextBlock* MobTitle = MakeLabel(TEXT("生成怪物"), 11, FLinearColor(0.85f, 0.9f, 1.f, 1.f), true);
+		MobTitle->SetJustification(ETextJustify::Center);
+		UVerticalBoxSlot* MobTitleSlot = ToolColumn->AddChildToVerticalBox(MobTitle);
+		MobTitleSlot->SetHorizontalAlignment(HAlign_Center);
+		MobTitleSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 2.f));
+
+		UHorizontalBox* MobRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		struct FMobButtonDef { const TCHAR* Label; ESmallMobAttackMode Mode; };
+		const FMobButtonDef MobButtonDefs[] = {
+			{ TEXT("近战"), ESmallMobAttackMode::Melee },
+			{ TEXT("远程"), ESmallMobAttackMode::Ranged },
+			{ TEXT("冲锋"), ESmallMobAttackMode::Charger },
+			{ TEXT("自爆"), ESmallMobAttackMode::Bomber },
+		};
+		for (const FMobButtonDef& Def : MobButtonDefs)
+		{
+			UC_TestRangeButton* MobButton = MakePlainButton(Def.Label, ToolButtonColor);
+			if (!IsValid(MobButton))continue;
+			MobButton->ChoiceIndex = static_cast<int32>(Def.Mode);
+			MobButton->OnClicked.AddDynamic(MobButton, &UC_TestRangeButton::HandleClicked);
+			MobButton->OnChoiceClicked.AddDynamic(this, &UC_TestRangeWidget::HandleSpawnMobClicked);
+			UHorizontalBoxSlot* MobButtonSlot = MobRow->AddChildToHorizontalBox(MobButton);
+			MobButtonSlot->SetPadding(FMargin(2.f, 0.f));
+			SpawnMobButtons.Add(MobButton);
+		}
+		UVerticalBoxSlot* MobRowSlot = ToolColumn->AddChildToVerticalBox(MobRow);
+		MobRowSlot->SetHorizontalAlignment(HAlign_Center);
+
 		UHorizontalBoxSlot* ToolSlot = GroupsRow->AddChildToHorizontalBox(ToolColumn);
 		ToolSlot->SetPadding(FMargin(14.f, 0.f, 14.f, 0.f));
 		ToolSlot->SetVerticalAlignment(VAlign_Bottom);
@@ -381,6 +411,10 @@ void UC_TestRangeWidget::RefreshToolButtons()
 	const ESlateVisibility ToolVisibility = bEditMode ? ESlateVisibility::Visible : ESlateVisibility::HitTestInvisible;
 
 	if (IsValid(SpawnDummyButton))SpawnDummyButton->SetVisibility(ToolVisibility);
+	for (UC_TestRangeButton* MobButton : SpawnMobButtons)
+	{
+		if (IsValid(MobButton))MobButton->SetVisibility(ToolVisibility);
+	}
 	if (IsValid(SpawnDummyText))
 	{
 		const AC_TestRangeGameMode* GameMode = Cast<AC_TestRangeGameMode>(UGameplayStatics::GetGameMode(this));
@@ -648,6 +682,24 @@ void UC_TestRangeWidget::HandleSpawnDummyClicked()
 	if (AC_TargetDummy* Dummy = GameMode->SpawnExtraDummy())
 	{
 		UE_LOG(LogGlyph, Log, TEXT("TestRange widget: spawned extra dummy (Health=%.0f)"), Dummy->MaxHealth);
+	}
+}
+
+void UC_TestRangeWidget::HandleSpawnMobClicked(int32 ChoiceIndex)
+{
+	if (!bEditMode)return;
+
+	AC_TestRangeGameMode* GameMode = Cast<AC_TestRangeGameMode>(UGameplayStatics::GetGameMode(this));
+	if (!IsValid(GameMode))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("TestRange widget: spawn mob ignored (C_TestRangeGameMode not found)"));
+		return;
+	}
+
+	const ESmallMobAttackMode Mode = static_cast<ESmallMobAttackMode>(FMath::Clamp(ChoiceIndex, 0, 3));
+	if (AC_SmallMobCharacter* Mob = GameMode->SpawnTestMob(Mode))
+	{
+		UE_LOG(LogGlyph, Log, TEXT("TestRange widget: spawned test mob (Mode=%d)"), static_cast<int32>(Mode));
 	}
 }
 

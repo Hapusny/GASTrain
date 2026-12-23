@@ -89,6 +89,9 @@ UC_Glyph_Rift::UC_Glyph_Rift()
 	AttackConfiguration = LevelConfigurations[0].Attack;
 	SkillConfiguration = LevelConfigurations[0].Skill;
 	MoveConfiguration = LevelConfigurations[0].Move;
+
+	//敌人开发：AI 行为标签（GDD 七标签：普攻 / 技能 / 位移）
+	ApplyAITags({ FName(TEXT("Tags.AI.Melee")) }, { FName(TEXT("Tags.AI.Melee")) }, { FName(TEXT("Tags.AI.Dash")) });
 }
 
 void UC_Glyph_Rift::ActivateGlyph()

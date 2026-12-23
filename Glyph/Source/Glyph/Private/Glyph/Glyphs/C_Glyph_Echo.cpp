@@ -97,6 +97,9 @@ UC_Glyph_Echo::UC_Glyph_Echo()
 	AttackConfiguration = LevelConfigurations[0].Attack;
 	SkillConfiguration = LevelConfigurations[0].Skill;
 	MoveConfiguration = LevelConfigurations[0].Move;
+
+	//敌人开发：AI 行为标签（GDD 七标签：普攻 / 技能 / 位移）
+	ApplyAITags({ FName(TEXT("Tags.AI.Ranged")) }, { FName(TEXT("Tags.AI.Ranged")) }, { FName(TEXT("Tags.AI.Escape")) });
 }
 
 EGlyphAttribute UC_Glyph_Echo::GetWaveAttribute() const

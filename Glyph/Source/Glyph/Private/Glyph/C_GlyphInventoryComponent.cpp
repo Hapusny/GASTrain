@@ -129,6 +129,11 @@ void UC_GlyphInventoryComponent::RemoveGlyphInternal(UC_GlyphBase* TargetGlyph)
 		return;
 	}
 
+	//正在执行的刻印先打断（结束其槽位 Ability），避免移除后 Ability 悬挂
+	if (IsGlyphExecuting(TargetGlyph)) {
+		TargetGlyph->InterruptExecution();
+	}
+
 	UnbindGlyph();
 
 	//将原槽位置空
@@ -466,6 +471,13 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	}
 	//12 枚：融合主源（ExecuteBase）作为装配基础刻印，保证融合后仍走三级配置表与时间轴
 	FGlyphConfigurationContext RunningContext = BuildRunningContext(ExecuteBase, VariantForContext, SlotType, ExecuteBase->CurrentLevel, ExecuteBase->Affixes);
+
+	//敌人开发：所有者修正（Boss 按体型调范围 / 伤害 / 冷却；玩家默认不改）
+	if (AC_BaseCharacter* ContextOwner = Cast<AC_BaseCharacter>(GetOwner()))
+	{
+		ContextOwner->ModifyGlyphRunningContext(SlotType, ExecuteBase, RunningContext);
+	}
+
 	if (IsValid(VariantForContext)) {
 		//变位实例也写入运行配置，供事件类变位（OnHit 等）的工具读取
 		VariantForContext->RunningConfiguration = RunningContext;
@@ -1135,6 +1147,14 @@ void UC_GlyphInventoryComponent::FinishPendingIntoInventory(UC_GlyphBase* OldGly
 	SaveInventorySnapshot(Snapshot);
 
 	const EGlyphType OldType = IsValid(OldGlyph) ? OldGlyph->GlyphType : EGlyphType::None;
+
+	//正在执行（含蓄力 / 引导）的旧刻印先打断：结束其所在槽位的 Ability 并清理时间轴 / 计时器；
+	//否则替换后该槽 Ability 仍处于 Active，永远不会结束
+	if (IsValid(OldGlyph) && IsGlyphExecuting(OldGlyph)) {
+		UE_LOG(LogGlyph, Log, TEXT("Pending resolution: interrupting executing glyph %s (ID=%s)"),
+			*GetNameSafe(OldGlyph), *OldGlyph->GetGlyphID().ToString());
+		OldGlyph->InterruptExecution();
+	}
 
 	UnbindGlyph();
 

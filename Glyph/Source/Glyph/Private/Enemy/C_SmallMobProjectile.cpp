@@ -10,6 +10,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "Glyph/VFX/GreyVfx.h"
 #include "GlyphLog.h"
 #include "Materials/MaterialInterface.h"
 #include "Player/C_PlayerCharacter.h"
@@ -52,12 +53,18 @@ AC_SmallMobProjectile::AC_SmallMobProjectile()
 }
 
 void AC_SmallMobProjectile::InitProjectile(float InDamage, EGlyphAttribute InAttribute,
-	TSubclassOf<UGameplayEffect> InDamageEffect, AActor* InSource, float InSpeed)
+	TSubclassOf<UGameplayEffect> InDamageEffect, AActor* InSource, float InSpeed, const FLinearColor& InColor)
 {
 	Damage = FMath::Max(0.f, InDamage);
 	Attribute = InAttribute;
 	DamageEffect = InDamageEffect;
 	SourceActor = InSource;
+
+	//敌人开发：弹体按射手类型色上色（灰盒 Unlit 材质；材质缺失自动回退）
+	if (IsValid(Mesh))
+	{
+		GreyVfx::MakeGreyMID(Mesh, EGreyMaterialKind::Unlit, InColor, 1.f, 3.f);
+	}
 
 	if (IsValid(ProjectileMovement))
 	{

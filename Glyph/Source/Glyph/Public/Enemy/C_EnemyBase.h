@@ -9,6 +9,8 @@
 
 class UAbilitySystemComponent;
 class UAttributeSet;
+class AC_PlayerCharacter;
+class UGameplayEffect;
 
 /**
  * D1-1：敌人基类，持有 ASC/AttributeSet 与统一死亡流程。
@@ -35,6 +37,13 @@ public:
 	//D1-4：Boss 生成时按信息素占比写入单元素抗性
 	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Attribute")
 	void SetElementalResistance(EGlyphAttribute Element, float Value);
+
+	//敌人开发：默认伤害 GE（GE_Damage）；ApplyDamageToPlayer 的默认效果（小怪沿用自身 AttackDamageEffect 覆盖）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|Attack")
+	TSubclassOf<UGameplayEffect> DefaultAttackDamageEffect;
+
+	//敌人开发：对玩家结算一次伤害（GE_Damage：AssignTagSetByCaller Damage + 可选元素标签）；小怪 / Boss 基础攻击共用
+	void ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage, EGlyphAttribute Attribute = EGlyphAttribute::None, TSubclassOf<UGameplayEffect> EffectOverride = nullptr);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|Enemy|Death")
 	void BP_HandleDeath(UClass* MarkedGlyphClass);

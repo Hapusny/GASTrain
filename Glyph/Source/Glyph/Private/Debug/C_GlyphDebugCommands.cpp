@@ -18,6 +18,7 @@
 #include "Character/C_BaseCharacter.h"
 #include "Enemy/C_EnemyBase.h"
 #include "Enemy/C_SmallMobCharacter.h"
+#include "Enemy/C_SmallMobTypes.h"
 #include "Enemy/C_SmallMobProjectile.h"
 #include "Map/C_GameMode.h"
 #include "Map/C_GameFlow.h"
@@ -738,7 +739,7 @@ namespace GlyphDebugCommands
 		Report(FString::Printf(TEXT("Glyph.Cast: %s -> %s"), *SlotName, bActivated ? TEXT("activated") : TEXT("failed")), bActivated);
 	}
 
-	//D3：小怪行为冒烟；直接生成 C++ 基类（无外观），BP 外观由编辑器计划配置
+	//敌人开发：小怪行为冒烟；直接生成对应的 C++ 小怪子类（几何体外观，无需 BP）
 	void HandleSpawnSmallMob(const TArray<FString>& Args, UWorld* World)
 	{
 		if (!IsValid(World))
@@ -748,13 +749,25 @@ namespace GlyphDebugCommands
 		}
 
 		ESmallMobAttackMode Mode = ESmallMobAttackMode::Melee;
+		UClass* MobClass = AC_SmallMobMelee::StaticClass();
 		if (Args.Num() >= 1 && Args[0].Equals(TEXT("Ranged"), ESearchCase::IgnoreCase))
 		{
 			Mode = ESmallMobAttackMode::Ranged;
+			MobClass = AC_SmallMobRanged::StaticClass();
+		}
+		else if (Args.Num() >= 1 && Args[0].Equals(TEXT("Charger"), ESearchCase::IgnoreCase))
+		{
+			Mode = ESmallMobAttackMode::Charger;
+			MobClass = AC_SmallMobCharger::StaticClass();
+		}
+		else if (Args.Num() >= 1 && Args[0].Equals(TEXT("Bomber"), ESearchCase::IgnoreCase))
+		{
+			Mode = ESmallMobAttackMode::Bomber;
+			MobClass = AC_SmallMobBomber::StaticClass();
 		}
 		else if (Args.Num() >= 1 && !Args[0].Equals(TEXT("Melee"), ESearchCase::IgnoreCase))
 		{
-			Report(TEXT("Usage: Glyph.SpawnSmallMob <Melee|Ranged>"), false);
+			Report(TEXT("Usage: Glyph.SpawnSmallMob <Melee|Ranged|Charger|Bomber>"), false);
 			return;
 		}
 
@@ -768,7 +781,7 @@ namespace GlyphDebugCommands
 
 		//Deferred：先写模式/伤害再 BeginPlay，日志与首次 Tick 即使用调试参数
 		AC_SmallMobCharacter* Mob = World->SpawnActorDeferred<AC_SmallMobCharacter>(
-			AC_SmallMobCharacter::StaticClass(), FTransform(FRotator::ZeroRotator, Origin),
+			MobClass, FTransform(FRotator::ZeroRotator, Origin),
 			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
 		if (!IsValid(Mob))
 		{
@@ -782,7 +795,7 @@ namespace GlyphDebugCommands
 		Mob->FinishSpawning(FTransform(FRotator::ZeroRotator, Origin));
 
 		Report(FString::Printf(TEXT("Glyph.SpawnSmallMob: spawned %s at %s"),
-			Mode == ESmallMobAttackMode::Melee ? TEXT("Melee") : TEXT("Ranged"), *Origin.ToCompactString()), true);
+			*StaticEnum<ESmallMobAttackMode>()->GetNameStringByValue(static_cast<int64>(Mode)), *Origin.ToCompactString()), true);
 	}
 
 	void HandlePheromone(const TArray<FString>& Args, UWorld* World)
@@ -1185,6 +1198,57 @@ namespace GlyphDebugCommands
 		Report(FString::Printf(TEXT("Glyph.TestDummy: spawned %d/%d extra dummies (Health=%.0f, extra alive=%d)"),
 			Spawned, Count, Health > 0.f ? Health : TestGameMode->GetExtraDummyHealth(), TestGameMode->GetExtraDummyCount()),
 			Spawned == Count);
+	}
+
+	//敌人开发：测试关卡生成指定类型小怪（Melee|Ranged|Charger|Bomber）[Count] | Clear；Boss 不提供
+	void HandleTestMob(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.TestMob: world is invalid"), false);
+			return;
+		}
+
+		AC_TestRangeGameMode* TestGameMode = Cast<AC_TestRangeGameMode>(World->GetAuthGameMode());
+		if (!IsValid(TestGameMode))
+		{
+			Report(TEXT("Glyph.TestMob: C_TestRangeGameMode not found (run in test range)"), false);
+			return;
+		}
+
+		if (Args.Num() >= 1 && Args[0].Equals(TEXT("Clear"), ESearchCase::IgnoreCase))
+		{
+			const int32 Removed = TestGameMode->GetTestMobCount();
+			TestGameMode->ClearTestMobs();
+			Report(FString::Printf(TEXT("Glyph.TestMob: cleared %d test mobs"), Removed), true);
+			return;
+		}
+
+		ESmallMobAttackMode Mode = ESmallMobAttackMode::Melee;
+		if (Args.Num() >= 1)
+		{
+			const FString& Name = Args[0];
+			if (Name.Equals(TEXT("Melee"), ESearchCase::IgnoreCase)) Mode = ESmallMobAttackMode::Melee;
+			else if (Name.Equals(TEXT("Ranged"), ESearchCase::IgnoreCase)) Mode = ESmallMobAttackMode::Ranged;
+			else if (Name.Equals(TEXT("Charger"), ESearchCase::IgnoreCase)) Mode = ESmallMobAttackMode::Charger;
+			else if (Name.Equals(TEXT("Bomber"), ESearchCase::IgnoreCase)) Mode = ESmallMobAttackMode::Bomber;
+			else
+			{
+				Report(TEXT("Usage: Glyph.TestMob <Melee|Ranged|Charger|Bomber> [Count] | Clear"), false);
+				return;
+			}
+		}
+
+		const int32 Count = Args.Num() >= 2 ? FMath::Clamp(FCString::Atoi(*Args[1]), 1, 24) : 1;
+		int32 Spawned = 0;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (IsValid(TestGameMode->SpawnTestMob(Mode)))++Spawned;
+		}
+
+		Report(FString::Printf(TEXT("Glyph.TestMob: spawned %d/%d (Mode=%s, alive=%d)"),
+			Spawned, Count, *StaticEnum<ESmallMobAttackMode>()->GetNameStringByValue(static_cast<int64>(Mode)),
+			TestGameMode->GetTestMobCount()), Spawned == Count);
 	}
 
 	//测试关卡：忽略冷却开关（无参数 = 切换）
@@ -1669,7 +1733,7 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphAnomalyCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphSpawnSmallMobCommand(
 	TEXT("Glyph.SpawnSmallMob"),
-	TEXT("Spawn a C++ small mob for behavior smoke. Usage: Glyph.SpawnSmallMob <Melee|Ranged>"),
+	TEXT("Spawn a C++ small mob for behavior smoke. Usage: Glyph.SpawnSmallMob <Melee|Ranged|Charger|Bomber>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSpawnSmallMob));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphCastCommand(
@@ -1741,6 +1805,11 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphTestDummyCommand(
 	TEXT("Glyph.TestDummy"),
 	TEXT("Spawn extra one-shot dummies in front of the player (test range). Usage: Glyph.TestDummy [Count] [Health] | Clear"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleTestDummy));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphTestMobCommand(
+	TEXT("Glyph.TestMob"),
+	TEXT("Spawn typed small mobs in the test range (no boss). Usage: Glyph.TestMob <Melee|Ranged|Charger|Bomber> [Count] | Clear"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleTestMob));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphNoCDCommand(
 	TEXT("Glyph.NoCD"),
