@@ -11,9 +11,11 @@
 #include "GlyphLog.h"
 #include "AbilitySystemComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 
 namespace
@@ -87,6 +89,21 @@ UAttributeSet* AC_PlayerCharacter::GetAttributeSet() const
 void AC_PlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	//移速重排：C++ 接管玩家默认移速（BP 的 600 在基类 BeginPlay 已被捕获，这里覆盖为 BaseMoveSpeed）
+	const float BPMaxWalkSpeed = BaseWalkSpeed;
+	BaseWalkSpeed = FMath::Max(1.f, BaseMoveSpeed);
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->MaxWalkSpeed = BaseWalkSpeed;
+	}
+	Stamina = MaxStamina;
+	StaminaRegenDelayRemaining = 0.f;
+	bSprinting = false;
+	bSprintExhausted = false;
+	UE_LOG(LogGlyph, Log, TEXT("%s move speed: base %.0f -> %.0f (sprint x%.2f, stamina %.0f)"),
+		*GetNameSafe(this), BPMaxWalkSpeed, BaseWalkSpeed, SprintSpeedMultiplier, MaxStamina);
+
 	GetAbilitySystemComponent()->InitAbilityActorInfo(GetPlayerState(), this);
 	GiveStartupAbilities();
 
@@ -112,6 +129,8 @@ void AC_PlayerCharacter::BeginPlay()
 
 void AC_PlayerCharacter::Tick(float DeltaSeconds)
 {
+	//移速/体力：先更新冲刺状态（AddMoveSpeedModifier），再让基类 Tick 结算 MaxWalkSpeed
+	UpdateSprintAndStamina(DeltaSeconds);
 	Super::Tick(DeltaSeconds);
 
 	if (!bCameraTransitionActive)return;
@@ -158,6 +177,9 @@ void AC_PlayerCharacter::HandleDeath(UClass* MarkedGlyphClass)
 {
 	if (bIsDead)return;
 	bIsDead = true;
+
+	//死亡停掉冲刺并移除移速修饰
+	SetSprintingState(false);
 
 	Super::HandleDeath(MarkedGlyphClass);
 
@@ -314,4 +336,76 @@ void AC_PlayerCharacter::FinishCameraTransition()
 	const EPlayerCameraMode FinishedMode = TargetCameraMode;
 	ApplyCameraPresetInstant(FinishedMode);
 	UE_LOG(LogGlyph, Log, TEXT("%s camera mode applied: %s"), *GetNameSafe(this), *GetCameraModeName(FinishedMode));
+}
+
+void AC_PlayerCharacter::UpdateSprintAndStamina(float DeltaSeconds)
+{
+	if (bIsDead)
+	{
+		SetSprintingState(false);
+		return;
+	}
+
+	//Shift 冲刺：键位轮询（不需要新增 Enhanced Input 资产）；调试 Glyph.Sprint On 可强制
+	bool bSprintHeld = bDebugSprintForced;
+	if (!bSprintHeld)
+	{
+		if (const APlayerController* PC = Cast<APlayerController>(GetController()))
+		{
+			bSprintHeld = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::RightShift);
+		}
+	}
+
+	//只在真的在移动时生效（调试强制时跳过该判定）
+	const bool bActuallyMoving = bDebugSprintForced || GetVelocity().Size2D() > SprintMinVelocity;
+
+	//耗尽锁存：体力回到恢复阈值后解除
+	if (bSprintExhausted && Stamina >= StaminaResumeThreshold)
+	{
+		bSprintExhausted = false;
+		UE_LOG(LogGlyph, Log, TEXT("%s sprint ready again (Stamina=%.0f)"), *GetNameSafe(this), Stamina);
+	}
+
+	const bool bWantSprint = bSprintHeld && bActuallyMoving && !bSprintExhausted && Stamina > 0.f;
+	if (bWantSprint)
+	{
+		Stamina = FMath::Max(0.f, Stamina - StaminaDrainPerSecond * DeltaSeconds);
+		StaminaRegenDelayRemaining = StaminaRegenDelay;
+		SetSprintingState(true);
+
+		if (Stamina <= 0.f)
+		{
+			bSprintExhausted = true;
+			SetSprintingState(false);
+			UE_LOG(LogGlyph, Log, TEXT("%s sprint exhausted (Stamina=0)"), *GetNameSafe(this));
+		}
+		return;
+	}
+
+	SetSprintingState(false);
+	if (StaminaRegenDelayRemaining > 0.f)
+	{
+		StaminaRegenDelayRemaining = FMath::Max(0.f, StaminaRegenDelayRemaining - DeltaSeconds);
+	}
+	else if (Stamina < MaxStamina)
+	{
+		Stamina = FMath::Min(MaxStamina, Stamina + StaminaRegenPerSecond * DeltaSeconds);
+	}
+}
+
+void AC_PlayerCharacter::SetSprintingState(bool bNewSprint)
+{
+	if (bSprinting == bNewSprint)return;
+	bSprinting = bNewSprint;
+	if (bSprinting)
+	{
+		//移速倍率走基类现有 AddMoveSpeedModifier（与轻风等移速 buff 乘算；Source=this，结束/死亡时移除）
+		AddMoveSpeedModifier(this, SprintSpeedMultiplier, 0.f);
+		UE_LOG(LogGlyph, Log, TEXT("%s sprint start (Stamina=%.0f)"), *GetNameSafe(this), Stamina);
+	}
+	else
+	{
+		RemoveMoveSpeedModifiers(this);
+		UE_LOG(LogGlyph, Log, TEXT("%s sprint end (Stamina=%.0f)"), *GetNameSafe(this), Stamina);
+	}
 }

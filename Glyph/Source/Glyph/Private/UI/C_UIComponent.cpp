@@ -10,14 +10,27 @@
 #include "UI/C_GlyphInitialPoolWidget.h"
 #include "UI/C_GlyphInventoryWidget.h"
 #include "UI/C_GlyphPresetWidget.h"
+#include "UI/C_RunResultWidget.h"
+#include "UI/C_StartScreenWidget.h"
 #include "UI/C_TestRangeWidget.h"
 #include "Player/C_PlayerCharacter.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "GlyphLog.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Map/C_GameMode.h"
+#include "Map/C_GameState.h"
 #include "Test/C_TestRangeGameMode.h"
 #include "TimerManager.h"
+
+namespace
+{
+	FString GetUIFlowPhaseName(EGamePhase Phase)
+	{
+		const UEnum* PhaseEnum = StaticEnum<EGamePhase>();
+		return IsValid(PhaseEnum) ? PhaseEnum->GetNameStringByValue(static_cast<int64>(Phase)) : TEXT("Unknown");
+	}
+}
 
 UC_UIComponent::UC_UIComponent()
 {
@@ -41,6 +54,10 @@ UC_UIComponent::UC_UIComponent()
 
 	//D2-6：详情面板
 	DetailWidgetClass = UC_GlyphDetailWidget::StaticClass();
+
+	//流程控制：开始界面与死亡/通关结算界面
+	StartScreenWidgetClass = UC_StartScreenWidget::StaticClass();
+	RunResultWidgetClass = UC_RunResultWidget::StaticClass();
 
 	//测试关卡：底部 6 格刻印编辑条
 	TestRangeWidgetClass = UC_TestRangeWidget::StaticClass();
@@ -97,19 +114,307 @@ void UC_UIComponent::BeginPlay()
 
 		//D2-4：初始池完成事件；延迟 0.1 秒发起选择，避开 BeginPlay 顺序（玩家 BP 起手节点先执行）
 		GameMode->OnInitialPoolResolved.AddUniqueDynamic(this, &ThisClass::HandleInitialPoolResolved);
+
+		//流程控制：阶段变化驱动开始界面/初始池/结算界面/HUD
 		if (UWorld* World = GetWorld())
 		{
-			World->GetTimerManager().SetTimer(InitialPoolTimer,
-				FTimerDelegate::CreateWeakLambda(this, [this]()
-				{
-					TryShowInitialPoolDialog();
-				}), 0.1f, false);
+			if (AC_GameState* FlowGameState = Cast<AC_GameState>(World->GetGameState()))
+			{
+				FlowGameState->OnFlowChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowChanged);
+			}
+
+			if (GameMode->GetCurrentPhase() == EGamePhase::StartScreen)
+			{
+				//已在开始界面（启动即 StartScreen）：稍后延迟显示，避开 BeginPlay 顺序
+				HandleFlowChanged(EGamePhase::StartScreen, GameMode->GetCurrentLayer());
+			}
+			else
+			{
+				World->GetTimerManager().SetTimer(InitialPoolTimer,
+					FTimerDelegate::CreateWeakLambda(this, [this]()
+					{
+						TryShowInitialPoolDialog();
+					}), 0.1f, false);
+			}
 		}
 	}
+
+	//流程控制：开始界面/结算阶段先折叠 HUD
+	UpdateHUDVisibility();
 
 	//创建库存控件
 	if (!GlyphInventoryWidgetClass || !IsValid(PlayerController))return;
 	GlyphInventoryWidget = CreateWidget<UC_GlyphInventoryWidget>(PlayerController, GlyphInventoryWidgetClass);
+}
+
+void UC_UIComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (AC_GameState* FlowGameState = Cast<AC_GameState>(World->GetGameState()))
+		{
+			FlowGameState->OnFlowChanged.RemoveDynamic(this, &ThisClass::HandleFlowChanged);
+		}
+		World->GetTimerManager().ClearTimer(InitialPoolTimer);
+		World->GetTimerManager().ClearTimer(StartScreenTimer);
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void UC_UIComponent::HandleFlowChanged(EGamePhase NewPhase, int32 NewLayer)
+{
+	UE_LOG(LogGlyph, Log, TEXT("UI flow changed: Layer=%d Phase=%s"), NewLayer, *GetUIFlowPhaseName(NewPhase));
+
+	if (NewPhase == EGamePhase::StartScreen)
+	{
+		UpdateHUDVisibility();
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(StartScreenTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				AC_GameMode* CurrentGameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+				if (IsValid(CurrentGameMode) && CurrentGameMode->GetCurrentPhase() == EGamePhase::StartScreen)
+				{
+					ShowStartScreen();
+				}
+			}), 0.05f, false);
+		}
+		return;
+	}
+
+	//离开开始界面（进入循环按钮 / 调试 Glyph.EnterLoop / ForcePhase）→ 隐藏并恢复输入
+	if (IsValid(StartScreenWidget) && StartScreenWidget->IsInViewport())
+	{
+		HideStartScreen();
+	}
+
+	if (NewPhase == EGamePhase::PlayerDeath || NewPhase == EGamePhase::Victory)
+	{
+		ShowRunResult(NewPhase == EGamePhase::Victory);
+		return;
+	}
+
+	//离开结算阶段（调试 ForcePhase）→ 隐藏结算
+	if (IsValid(RunResultWidget) && RunResultWidget->IsInViewport())
+	{
+		HideRunResult();
+	}
+
+	UpdateHUDVisibility();
+
+	//第 1 层（尚未完成初始池的开局）延迟一点弹出初始池选择，避开 SetPhase 广播调用栈
+	if (NewPhase == EGamePhase::LayerStart)
+	{
+		const AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+		if (IsValid(GameMode) && !GameMode->IsInitialPoolSelectionCompleted())
+		{
+			if (UWorld* World = GetWorld())
+			{
+				World->GetTimerManager().SetTimer(InitialPoolTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+				{
+					TryShowInitialPoolDialog();
+				}), 0.05f, false);
+			}
+		}
+	}
+}
+
+void UC_UIComponent::HandleStartScreenAction(int32 ActionIndex)
+{
+	UE_LOG(LogGlyph, Log, TEXT("StartScreen action requested: %d"), ActionIndex);
+
+	if (ActionIndex == 0)
+	{
+		//进入循环：阶段变化（StartScreen → LayerStart）驱动隐藏开始界面 / HUD / 初始池弹窗
+		AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+		if (!IsValid(GameMode))
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("StartScreen enter loop failed: C_GameMode not found"));
+			return;
+		}
+		if (!GameMode->EnterLoop())
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("StartScreen enter loop rejected: flow already running"));
+		}
+	}
+	else if (ActionIndex == 1)
+	{
+		ShowCodex();
+	}
+	else if (ActionIndex == 2)
+	{
+		AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+		if (IsValid(GameMode))GameMode->SaveMetaProgress();
+
+		AC_PlayerCharacter* Character = Cast<AC_PlayerCharacter>(GetOwner());
+		APlayerController* PlayerController = IsValid(Character) ? Cast<APlayerController>(Character->GetController()) : nullptr;
+		UE_LOG(LogGlyph, Log, TEXT("StartScreen quit requested"));
+		UKismetSystemLibrary::QuitGame(this, PlayerController, EQuitPreference::Quit, false);
+	}
+}
+
+void UC_UIComponent::ShowStartScreen()
+{
+	AC_PlayerCharacter* Character = Cast<AC_PlayerCharacter>(GetOwner());
+	if (!IsValid(Character))return;
+
+	AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+	APlayerController* PlayerController = Cast<APlayerController>(Character->GetController());
+	if (!IsValid(GameMode) || !IsValid(PlayerController))return;
+
+	if (IsValid(StartScreenWidget) && StartScreenWidget->IsInViewport())
+	{
+		StartScreenWidget->RefreshDialog();
+		return;
+	}
+
+	if (!IsValid(StartScreenWidget))
+	{
+		if (!StartScreenWidgetClass)
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("StartScreen UI unavailable: widget class is not configured"));
+			return;
+		}
+
+		StartScreenWidget = CreateWidget<UC_StartScreenWidget>(PlayerController, StartScreenWidgetClass);
+		if (!IsValid(StartScreenWidget))
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("StartScreen UI unavailable: failed to create widget"));
+			return;
+		}
+		StartScreenWidget->OnActionRequested.AddUniqueDynamic(this, &ThisClass::HandleStartScreenAction);
+	}
+
+	StartScreenWidget->SetGameMode(GameMode);
+	//流程控制：z=15 位于战斗 HUD(-10) 之上、所有模态弹窗(图鉴 22 / 初始池 22 / 结算 25 等)之下，图鉴可叠在开始界面上方
+	StartScreenWidget->AddToViewport(15);
+	StartScreenWidget->RefreshDialog();
+
+	if (!UGameplayStatics::IsGamePaused(this) && UGameplayStatics::SetGamePaused(this, true))
+	{
+		bPausedByStartScreen = true;
+	}
+
+	PlayerController->SetShowMouseCursor(true);
+	FInputModeGameAndUI InputMode;
+	PlayerController->SetInputMode(InputMode);
+	SetMenuSidePanelsVisible(false);
+	UpdateHUDVisibility();
+
+	UE_LOG(LogGlyph, Log, TEXT("StartScreen shown: Paused=%s"), bPausedByStartScreen ? TEXT("true") : TEXT("false"));
+}
+
+void UC_UIComponent::HideStartScreen()
+{
+	if (IsValid(StartScreenWidget) && StartScreenWidget->IsInViewport())
+	{
+		StartScreenWidget->RemoveFromParent();
+	}
+
+	if (bPausedByStartScreen)
+	{
+		UGameplayStatics::SetGamePaused(this, false);
+		bPausedByStartScreen = false;
+	}
+
+	RestoreGameplayInput();
+	UpdateHUDVisibility();
+	UE_LOG(LogGlyph, Log, TEXT("StartScreen hidden"));
+}
+
+void UC_UIComponent::ShowRunResult(bool bVictory)
+{
+	AC_PlayerCharacter* Character = Cast<AC_PlayerCharacter>(GetOwner());
+	if (!IsValid(Character))return;
+
+	AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+	APlayerController* PlayerController = Cast<APlayerController>(Character->GetController());
+	if (!IsValid(GameMode) || !IsValid(PlayerController))return;
+
+	//结算前关掉可能开着的图鉴 / 库存 / 预设 / 详情
+	if (IsValid(CodexWidget) && CodexWidget->IsInViewport())
+	{
+		HideCodex();
+	}
+	if (GetWidgetState())
+	{
+		CloseWidget();
+	}
+	SetMenuSidePanelsVisible(false);
+
+	if (!IsValid(RunResultWidget))
+	{
+		if (!RunResultWidgetClass)
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("RunResult UI unavailable: widget class is not configured"));
+			return;
+		}
+
+		RunResultWidget = CreateWidget<UC_RunResultWidget>(PlayerController, RunResultWidgetClass);
+		if (!IsValid(RunResultWidget))
+		{
+			UE_LOG(LogGlyph, Warning, TEXT("RunResult UI unavailable: failed to create widget"));
+			return;
+		}
+	}
+
+	RunResultWidget->SetGameMode(GameMode);
+	if (!RunResultWidget->IsInViewport())RunResultWidget->AddToViewport(25);
+	RunResultWidget->RefreshDialog();
+
+	if (!UGameplayStatics::IsGamePaused(this) && UGameplayStatics::SetGamePaused(this, true))
+	{
+		bPausedByRunResult = true;
+	}
+
+	PlayerController->SetShowMouseCursor(true);
+	FInputModeGameAndUI InputMode;
+	PlayerController->SetInputMode(InputMode);
+	UpdateHUDVisibility();
+
+	UE_LOG(LogGlyph, Log, TEXT("RunResult shown: Victory=%s Paused=%s"),
+		bVictory ? TEXT("true") : TEXT("false"), bPausedByRunResult ? TEXT("true") : TEXT("false"));
+}
+
+void UC_UIComponent::HideRunResult()
+{
+	if (IsValid(RunResultWidget) && RunResultWidget->IsInViewport())
+	{
+		RunResultWidget->RemoveFromParent();
+	}
+
+	if (bPausedByRunResult)
+	{
+		UGameplayStatics::SetGamePaused(this, false);
+		bPausedByRunResult = false;
+	}
+
+	RestoreGameplayInput();
+	UpdateHUDVisibility();
+	UE_LOG(LogGlyph, Log, TEXT("RunResult hidden"));
+}
+
+void UC_UIComponent::UpdateHUDVisibility()
+{
+	if (!IsValid(CombatHUDWidget))return;
+
+	const AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
+	const EGamePhase Phase = IsValid(GameMode) ? GameMode->GetCurrentPhase() : EGamePhase::None;
+	const bool bHide = Phase == EGamePhase::StartScreen
+		|| Phase == EGamePhase::PlayerDeath
+		|| Phase == EGamePhase::Victory;
+	CombatHUDWidget->SetVisibility(bHide ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+}
+
+bool UC_UIComponent::IsAnyModalOpen() const
+{
+	return (IsValid(StartScreenWidget) && StartScreenWidget->IsInViewport())
+		|| (IsValid(RunResultWidget) && RunResultWidget->IsInViewport())
+		|| (IsValid(InitialPoolWidget) && InitialPoolWidget->IsInViewport())
+		|| (IsValid(AcquisitionDialogWidget) && AcquisitionDialogWidget->IsInViewport())
+		|| (IsValid(EpiphanyWidget) && EpiphanyWidget->IsInViewport())
+		|| (IsValid(CodexWidget) && CodexWidget->IsInViewport());
 }
 
 void UC_UIComponent::TryShowInitialPoolDialog()
@@ -118,6 +423,13 @@ void UC_UIComponent::TryShowInitialPoolDialog()
 	if (!IsValid(GameMode))
 	{
 		UE_LOG(LogGlyph, Warning, TEXT("Initial pool dialog skipped: C_GameMode not found"));
+		return;
+	}
+
+	//流程控制：还在开始界面时不弹初始池；等进入循环（LayerStart）后再弹
+	if (GameMode->GetCurrentPhase() == EGamePhase::StartScreen)
+	{
+		UE_LOG(LogGlyph, Verbose, TEXT("Initial pool dialog skipped: start screen is active"));
 		return;
 	}
 
@@ -222,7 +534,8 @@ void UC_UIComponent::ShowCodex()
 	const bool bOtherModalOpen =
 		(IsValid(InitialPoolWidget) && InitialPoolWidget->IsInViewport())
 		|| (IsValid(AcquisitionDialogWidget) && AcquisitionDialogWidget->IsInViewport())
-		|| (IsValid(EpiphanyWidget) && EpiphanyWidget->IsInViewport());
+		|| (IsValid(EpiphanyWidget) && EpiphanyWidget->IsInViewport())
+		|| (IsValid(RunResultWidget) && RunResultWidget->IsInViewport());
 	if (bOtherModalOpen)
 	{
 		UE_LOG(LogGlyph, Warning, TEXT("Codex rejected: another modal dialog is open"));
@@ -283,6 +596,13 @@ void UC_UIComponent::HideCodex()
 
 	RestoreGameplayInput();
 	SetMenuSidePanelsVisible(IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport());
+
+	//流程控制：图鉴可能清理了存档；若开始界面还在，刷新其元进度摘要
+	if (IsValid(StartScreenWidget) && StartScreenWidget->IsInViewport())
+	{
+		StartScreenWidget->RefreshDialog();
+	}
+
 	UE_LOG(LogGlyph, Log, TEXT("Codex hidden"));
 }
 
@@ -294,10 +614,12 @@ void UC_UIComponent::RestoreGameplayInput()
 		: nullptr;
 	if (!IsValid(PlayerController))return;
 
-	//库存界面仍打开时保持 GameAndUI，否则恢复游戏输入
+	//流程控制：模态界面（开始界面/结算/图鉴/初始池/获取/顿悟）或库存界面仍打开时保持 GameAndUI，否则恢复游戏输入
+	const bool bModalOpen = IsAnyModalOpen();
 	const bool bInventoryOpen = IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport();
-	PlayerController->SetShowMouseCursor(bInventoryOpen);
-	if (bInventoryOpen)
+	const bool bKeepUI = bModalOpen || bInventoryOpen;
+	PlayerController->SetShowMouseCursor(bKeepUI);
+	if (bKeepUI)
 	{
 		FInputModeGameAndUI InputMode;
 		PlayerController->SetInputMode(InputMode);
@@ -485,24 +807,7 @@ void UC_UIComponent::HideAcquisitionDialog()
 		bPausedByDialog = false;
 	}
 
-	AC_PlayerCharacter* Character = Cast<AC_PlayerCharacter>(GetOwner());
-	APlayerController* PlayerController = IsValid(Character) ? Cast<APlayerController>(Character->GetController()) : nullptr;
-	if (IsValid(PlayerController))
-	{
-		//库存界面仍打开时保持 GameAndUI，否则恢复游戏输入
-		const bool bInventoryOpen = IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport();
-		PlayerController->SetShowMouseCursor(bInventoryOpen);
-		if (bInventoryOpen)
-		{
-			FInputModeGameAndUI InputMode;
-			PlayerController->SetInputMode(InputMode);
-		}
-		else
-		{
-			FInputModeGameOnly InputMode;
-			PlayerController->SetInputMode(InputMode);
-		}
-	}
+	RestoreGameplayInput();
 
 	//D2-5：库存界面仍打开时恢复预设面板
 	SetMenuSidePanelsVisible(IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport());
@@ -588,23 +893,7 @@ void UC_UIComponent::HideEpiphanyDialog()
 		bPausedByEpiphany = false;
 	}
 
-	AC_PlayerCharacter* Character = Cast<AC_PlayerCharacter>(GetOwner());
-	APlayerController* PlayerController = IsValid(Character) ? Cast<APlayerController>(Character->GetController()) : nullptr;
-	if (IsValid(PlayerController))
-	{
-		const bool bInventoryOpen = IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport();
-		PlayerController->SetShowMouseCursor(bInventoryOpen);
-		if (bInventoryOpen)
-		{
-			FInputModeGameAndUI InputMode;
-			PlayerController->SetInputMode(InputMode);
-		}
-		else
-		{
-			FInputModeGameOnly InputMode;
-			PlayerController->SetInputMode(InputMode);
-		}
-	}
+	RestoreGameplayInput();
 
 	//D2-5：库存界面仍打开时恢复预设面板
 	SetMenuSidePanelsVisible(IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport());

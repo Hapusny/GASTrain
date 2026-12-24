@@ -32,8 +32,8 @@ UC_Glyph_Rift::UC_Glyph_Rift()
 		Ctx.DamageAttribute = EGlyphAttribute::Wind;
 		Ctx.CollisionSize = FVector(300.f, 120.f, 120.f);  //前方 3m 突刺 / 强普 3m
 		Ctx.MoveFactor = Advance;                           //每段前进 2/3/4m
-		//L3 强普：伤害 10、距离取 CollisionSize.X（3m）
-		Ctx.SpawnActorContext.Damage = 10.f;
+		//L3 强普：伤害 12、距离取 CollisionSize.X（3m）
+		Ctx.SpawnActorContext.Damage = 12.f;
 		Ctx.SpawnActorContext.DamageAttribute = EGlyphAttribute::Wind;
 		Ctx.SpawnActorContext.Range = 300.f;
 		return Ctx;
@@ -58,28 +58,28 @@ UC_Glyph_Rift::UC_Glyph_Rift()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：突刺 10；3 段 ×8（每段前进 2m，段间窗口 0.5s，cd 6）；瞬身 2m（cd 5）
-	LevelConfigurations[0].Attack = MakeAttack(10.f, ThrustSize);
-	LevelConfigurations[0].Skill = MakeSkill(6.f, 8.f, 200.f);
-	LevelConfigurations[0].Move = MakeMove(5.f, 200.f);
+	//L1：突刺 12；3 段 ×9（每段前进 2m，段间窗口 0.5s，cd 6）；瞬身 3m（cd 4）
+	LevelConfigurations[0].Attack = MakeAttack(12.f, ThrustSize);
+	LevelConfigurations[0].Skill = MakeSkill(6.f, 9.f, 200.f);
+	LevelConfigurations[0].Move = MakeMove(4.f, 300.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.3f, TEXT("Hit")) });
 	LevelConfigurations[0].SkillTimeline = SkillFirstStageTimeline;
 	LevelConfigurations[0].SkillComboWindows = { SkillComboWindow, SkillComboWindow };
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.2f, { MakeTimelineEvent(0.05f, TEXT("Blink")) });
 
-	//L2：2 连 ×6；3 段 ×10（每段前进 3m，段间窗口 0.5s，cd 8）；瞬身 3m（cd 5）
-	LevelConfigurations[1].Attack = MakeAttack(6.f, ThrustSize);
-	LevelConfigurations[1].Skill = MakeSkill(8.f, 10.f, 300.f);
-	LevelConfigurations[1].Move = MakeMove(5.f, 300.f);
+	//L2：2 连 ×7；3 段 ×11（每段前进 3m，段间窗口 0.5s，cd 8）；瞬身 4m（cd 4）
+	LevelConfigurations[1].Attack = MakeAttack(7.f, ThrustSize);
+	LevelConfigurations[1].Skill = MakeSkill(8.f, 11.f, 300.f);
+	LevelConfigurations[1].Move = MakeMove(4.f, 400.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.2f, TEXT("Hit")), MakeTimelineEvent(0.5f, TEXT("Hit")) });
 	LevelConfigurations[1].SkillTimeline = SkillFirstStageTimeline;
 	LevelConfigurations[1].SkillComboWindows = { SkillComboWindow, SkillComboWindow };
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.2f, { MakeTimelineEvent(0.05f, TEXT("Blink")) });
 
-	//L3：横扫 15；3 段 ×12（每段前进 4m，段间窗口 0.5s，cd 10，每段后 0.4s 强普窗口）；瞬身 4m（cd 7）
-	LevelConfigurations[2].Attack = MakeAttack(15.f, SweepSize);
-	LevelConfigurations[2].Skill = MakeSkill(10.f, 12.f, 400.f);
-	LevelConfigurations[2].Move = MakeMove(7.f, 400.f);
+	//L3：横扫 18；3 段 ×13（每段前进 4m，段间窗口 0.5s，cd 10，每段后 0.4s 强普窗口）；瞬身 5m（cd 5）
+	LevelConfigurations[2].Attack = MakeAttack(18.f, SweepSize);
+	LevelConfigurations[2].Skill = MakeSkill(10.f, 13.f, 400.f);
+	LevelConfigurations[2].Move = MakeMove(5.f, 500.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.5f, TEXT("Hit")) });
 	LevelConfigurations[2].SkillTimeline = SkillFirstStageTimeline;
 	LevelConfigurations[2].SkillComboWindows = { SkillComboWindow, SkillComboWindow };

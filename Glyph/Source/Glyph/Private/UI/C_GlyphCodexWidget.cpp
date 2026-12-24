@@ -114,7 +114,7 @@ void UC_GlyphCodexWidget::BuildWidgetTree()
 		return Label;
 	};
 
-	TitleText = MakeLabel(TEXT("刻印图鉴"), 22, FLinearColor(0.55f, 0.85f, 1.f), true);
+	TitleText = MakeLabel(TEXT("残响图鉴"), 22, FLinearColor(0.55f, 0.85f, 1.f), true);
 	TitleText->SetJustification(ETextJustify::Center);
 	UVerticalBoxSlot* TitleSlot = Column->AddChildToVerticalBox(TitleText);
 	TitleSlot->SetHorizontalAlignment(HAlign_Center);
@@ -150,6 +150,46 @@ void UC_GlyphCodexWidget::BuildWidgetTree()
 
 		UVerticalBoxSlot* ButtonSlot = ActionBox->AddChildToVerticalBox(CloseButton);
 		ButtonSlot->SetHorizontalAlignment(HAlign_Fill);
+	}
+
+	//流程控制：清理存档（第一次点击进入确认态，第二次点击真正清空）
+	ClearSaveButton = WidgetTree->ConstructWidget<UC_GlyphChoiceButton>();
+	if (IsValid(ClearSaveButton))
+	{
+		ClearSaveButton->ChoiceIndex = 1;
+		ClearSaveButton->SetBackgroundColor(FLinearColor(0.28f, 0.16f, 0.16f, 1.f));
+		ClearSaveButton->OnClicked.AddDynamic(ClearSaveButton, &UC_GlyphChoiceButton::HandleClicked);
+		ClearSaveButton->OnChoiceClicked.AddDynamic(this, &UC_GlyphCodexWidget::HandleChoice);
+
+		ClearSaveLabel = WidgetTree->ConstructWidget<UTextBlock>();
+		ClearSaveLabel->SetText(FText::FromString(TEXT("清理存档")));
+		ClearSaveLabel->SetFont(FCoreStyle::GetDefaultFontStyle(FName(TEXT("Regular")), 12));
+		ClearSaveLabel->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.8f, 0.8f)));
+		ClearSaveButton->AddChild(ClearSaveLabel);
+
+		UVerticalBoxSlot* ClearSlot = ActionBox->AddChildToVerticalBox(ClearSaveButton);
+		ClearSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+		ClearSlot->SetHorizontalAlignment(HAlign_Fill);
+	}
+
+	CancelClearButton = WidgetTree->ConstructWidget<UC_GlyphChoiceButton>();
+	if (IsValid(CancelClearButton))
+	{
+		CancelClearButton->ChoiceIndex = 2;
+		CancelClearButton->SetBackgroundColor(FLinearColor(0.16f, 0.2f, 0.26f, 1.f));
+		CancelClearButton->OnClicked.AddDynamic(CancelClearButton, &UC_GlyphChoiceButton::HandleClicked);
+		CancelClearButton->OnChoiceClicked.AddDynamic(this, &UC_GlyphCodexWidget::HandleChoice);
+		CancelClearButton->SetVisibility(ESlateVisibility::Collapsed);
+
+		UTextBlock* CancelLabel = WidgetTree->ConstructWidget<UTextBlock>();
+		CancelLabel->SetText(FText::FromString(TEXT("取消清理")));
+		CancelLabel->SetFont(FCoreStyle::GetDefaultFontStyle(FName(TEXT("Regular")), 12));
+		CancelLabel->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+		CancelClearButton->AddChild(CancelLabel);
+
+		UVerticalBoxSlot* CancelSlot = ActionBox->AddChildToVerticalBox(CancelClearButton);
+		CancelSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+		CancelSlot->SetHorizontalAlignment(HAlign_Fill);
 	}
 }
 
@@ -200,7 +240,7 @@ void UC_GlyphCodexWidget::RefreshDialog()
 		{
 			if (Option->UnlockResonance <= 0)PoolStatus = TEXT(" · 初始池：默认");
 			else if (Option->bUnlocked)PoolStatus = TEXT(" · 初始池：已解锁");
-			else PoolStatus = FString::Printf(TEXT(" · 初始池：需总残响 %d"), Option->UnlockResonance);
+			else PoolStatus = FString::Printf(TEXT(" · 初始池：需自身残响 %d"), Option->UnlockResonance);
 		}
 
 		const FString Line = FString::Printf(TEXT("%s   [%s]   残响 x%d   %s%s"),
@@ -216,9 +256,34 @@ void UC_GlyphCodexWidget::RefreshDialog()
 		AddRow(Line, Color);
 	}
 
-	SummaryText->SetText(FText::FromString(FString::Printf(
+	FString Summary = FString::Printf(
 		TEXT("总残响：%d · 已见：%d/%d · 当前持有：%d · 初始池解锁：%d/%d\n“已见”按当前持有或累计残响 > 0 判定（不写入存档）。"),
-		TotalResonance, SeenCount, Classes.Num(), OwnedCount, UnlockedOptions, PoolOptions.Num())));
+		TotalResonance, SeenCount, Classes.Num(), OwnedCount, UnlockedOptions, PoolOptions.Num());
+
+	if (bConfirmClearSave)
+	{
+		Summary += TEXT("\n确认清理存档？将清空残响、初始池解锁与提示记录（不可恢复），再点一次「确认清理存档」执行。");
+	}
+	if (!Message.IsEmpty())
+	{
+		Summary += TEXT("\n") + Message;
+	}
+	SummaryText->SetText(FText::FromString(Summary));
+
+	if (IsValid(ClearSaveButton))
+	{
+		ClearSaveButton->SetBackgroundColor(bConfirmClearSave
+			? FLinearColor(0.48f, 0.12f, 0.12f, 1.f)
+			: FLinearColor(0.28f, 0.16f, 0.16f, 1.f));
+	}
+	if (IsValid(ClearSaveLabel))
+	{
+		ClearSaveLabel->SetText(FText::FromString(bConfirmClearSave ? TEXT("确认清理存档（再点一次）") : TEXT("清理存档")));
+	}
+	if (IsValid(CancelClearButton))
+	{
+		CancelClearButton->SetVisibility(bConfirmClearSave ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
 
 	UE_LOG(LogGlyph, Log, TEXT("Codex dialog refreshed: Glyphs=%d Seen=%d Owned=%d TotalResonance=%d UnlockedOptions=%d/%d"),
 		Classes.Num(), SeenCount, OwnedCount, TotalResonance, UnlockedOptions, PoolOptions.Num());
@@ -245,11 +310,49 @@ void UC_GlyphCodexWidget::AddRow(const FString& Text, const FLinearColor& Color)
 
 void UC_GlyphCodexWidget::HandleClose()
 {
+	bConfirmClearSave = false;
+	Message.Reset();
 	OnCloseRequested.Broadcast();
 }
 
 void UC_GlyphCodexWidget::HandleChoice(int32 ChoiceIndex)
 {
+	//流程控制：0 关闭；1 清理存档（二次确认）；2 取消清理
+	if (ChoiceIndex == 1)
+	{
+		AC_GameMode* GlyphGameMode = GetGlyphGameMode();
+		if (!IsValid(GlyphGameMode))
+		{
+			Message = TEXT("清理存档失败：GameMode 不可用。");
+			bConfirmClearSave = false;
+			RefreshDialog();
+			return;
+		}
+
+		if (!bConfirmClearSave)
+		{
+			bConfirmClearSave = true;
+			Message.Reset();
+			RefreshDialog();
+			return;
+		}
+
+		GlyphGameMode->ClearMetaProgress();
+		bConfirmClearSave = false;
+		Message = TEXT("存档已清理：残响、初始池解锁与提示记录已重置。");
+		RefreshDialog();
+		UE_LOG(LogGlyph, Log, TEXT("Codex: meta progress cleared by player"));
+		return;
+	}
+
+	if (ChoiceIndex == 2)
+	{
+		bConfirmClearSave = false;
+		Message.Reset();
+		RefreshDialog();
+		return;
+	}
+
 	HandleClose();
 }
 

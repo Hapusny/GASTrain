@@ -74,4 +74,18 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UVerticalBox> ActionBox;
+
+	//流程控制：清理存档（二次确认）
+	UPROPERTY(Transient)
+	TObjectPtr<UC_GlyphChoiceButton> ClearSaveButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> ClearSaveLabel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UC_GlyphChoiceButton> CancelClearButton;
+
+	bool bConfirmClearSave = false;
+
+	FString Message;
 };

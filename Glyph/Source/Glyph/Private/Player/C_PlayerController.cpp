@@ -41,7 +41,7 @@ void AC_PlayerController::SetupInputComponent()
 
 void AC_PlayerController::Walk(const FInputActionValue& Value)
 {
-	if (IsPlayerDeathPhase())return;
+	if (IsGameplayInputBlocked())return;
 	if (!IsValid(GetPawn()))return;
 
 	const AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
@@ -59,7 +59,7 @@ void AC_PlayerController::Walk(const FInputActionValue& Value)
 
 void AC_PlayerController::Look(const FInputActionValue& Value)
 {
-	if (bLookingMenu || IsPlayerDeathPhase())return;
+	if (bLookingMenu || IsGameplayInputBlocked())return;
 
 	const AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (IsValid(PlayerCharacter) && PlayerCharacter->IsCameraTransitionActive())return;
@@ -72,56 +72,44 @@ void AC_PlayerController::Look(const FInputActionValue& Value)
 
 void AC_PlayerController::OnAttackPressed()
 {
-	if (IsPlayerDeathPhase())
-	{
-		ConfirmRestart();
-		return;
-	}
+	if (IsGameplayInputBlocked())return;
 	HandleSlotPressed(EGlyphType::AttackBase, CTags::Abilities::Attack);
 }
 
 void AC_PlayerController::OnAttackReleased()
 {
-	if (IsPlayerDeathPhase())return;
+	if (IsGameplayInputBlocked())return;
 	HandleSlotReleased(EGlyphType::AttackBase);
 }
 
 void AC_PlayerController::OnSkillPressed()
 {
-	if (IsPlayerDeathPhase())
-	{
-		ConfirmRestart();
-		return;
-	}
+	if (IsGameplayInputBlocked())return;
 	HandleSlotPressed(EGlyphType::SkillBase, CTags::Abilities::Skill);
 }
 
 void AC_PlayerController::OnSkillReleased()
 {
-	if (IsPlayerDeathPhase())return;
+	if (IsGameplayInputBlocked())return;
 	HandleSlotReleased(EGlyphType::SkillBase);
 }
 
 void AC_PlayerController::OnMovePressed()
 {
-	if (IsPlayerDeathPhase())
-	{
-		ConfirmRestart();
-		return;
-	}
+	if (IsGameplayInputBlocked())return;
 	HandleSlotPressed(EGlyphType::MoveBase, CTags::Abilities::Move);
 }
 
 void AC_PlayerController::OnMoveReleased()
 {
-	if (IsPlayerDeathPhase())return;
+	if (IsGameplayInputBlocked())return;
 	HandleSlotReleased(EGlyphType::MoveBase);
 }
 
 void AC_PlayerController::HandleSlotPressed(EGlyphType SlotType, const FGameplayTag& AbilityTag)
 {
 	//12 枚：按下处理（§3.4）——未过期输入窗口消费 / 执行中刻印 OnSlotInputPressed / 否则激活 Ability
-	if (bLookingMenu || IsPlayerDeathPhase())return;
+	if (bLookingMenu || IsGameplayInputBlocked())return;
 	if (TrySkipCameraTransition())return;
 
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
@@ -135,7 +123,7 @@ void AC_PlayerController::HandleSlotPressed(EGlyphType SlotType, const FGameplay
 
 void AC_PlayerController::HandleSlotReleased(EGlyphType SlotType)
 {
-	if (bLookingMenu || IsPlayerDeathPhase())return;
+	if (bLookingMenu || IsGameplayInputBlocked())return;
 
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (!IsValid(PlayerCharacter))return;
@@ -160,29 +148,20 @@ bool AC_PlayerController::TrySkipCameraTransition()
 	return true;
 }
 
-bool AC_PlayerController::IsPlayerDeathPhase() const
+bool AC_PlayerController::IsGameplayInputBlocked() const
 {
+	//流程控制：开始界面 / 死亡结算 / 通关结算阶段屏蔽移动、视角、三槽与菜单键
 	const AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
-	return IsValid(GameMode) && GameMode->GetCurrentPhase() == EGamePhase::PlayerDeath;
-}
+	if (!IsValid(GameMode))return false;
 
-void AC_PlayerController::ConfirmRestart()
-{
-	AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
-	if (IsValid(GameMode))
-	{
-		GameMode->RequestRestart();
-	}
+	const EGamePhase Phase = GameMode->GetCurrentPhase();
+	return Phase == EGamePhase::StartScreen || Phase == EGamePhase::PlayerDeath || Phase == EGamePhase::Victory;
 }
 
 void AC_PlayerController::Menu()
 {
-	//D1-7：死亡阶段菜单键也作为重开确认，不再打开库存
-	if (IsPlayerDeathPhase())
-	{
-		ConfirmRestart();
-		return;
-	}
+	//流程控制：开始界面 / 结算阶段不打开库存菜单（由 UI 按钮处理）
+	if (IsGameplayInputBlocked())return;
 
 	//测试关卡：菜单键（Tab）切换底部 6 格编辑模式，不打开库存菜单
 	if (Cast<AC_TestRangeGameMode>(UGameplayStatics::GetGameMode(this)))
@@ -239,7 +218,7 @@ bool AC_PlayerController::ToggleTestRangeEditMode()
 
 void AC_PlayerController::ActivateAbility(const FGameplayTag& AbilityTag) const
 {
-	if (bLookingMenu || IsPlayerDeathPhase())return;
+	if (bLookingMenu || IsGameplayInputBlocked())return;
 	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
 	if (!IsValid(PlayerCharacter))return;
 	UAbilitySystemComponent* ASC = PlayerCharacter->GetAbilitySystemComponent();

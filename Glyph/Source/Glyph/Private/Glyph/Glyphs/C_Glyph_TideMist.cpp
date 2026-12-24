@@ -48,26 +48,26 @@ UC_Glyph_TideMist::UC_Glyph_TideMist()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：锥形 4m60° 10 + 潮湿 10%；领域 3m/3s（cd 10）；化雾 3m（cd 6）
-	LevelConfigurations[0].Attack = MakeAttack(10.f, 400.f);
+	//L1：锥形 4m60° 11 + 潮湿 10%；领域 3m/3s（cd 10）；化雾 4m（cd 5）
+	LevelConfigurations[0].Attack = MakeAttack(11.f, 400.f);
 	LevelConfigurations[0].Skill = MakeFogDomain(10.f, 300.f, 3.f);
-	LevelConfigurations[0].Move = MakeGhost(6.f, 300.f);
+	LevelConfigurations[0].Move = MakeGhost(5.f, 400.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.3f, TEXT("Breath")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.3f, { MakeTimelineEvent(0.05f, TEXT("Field")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.f, TEXT("Ghost")) });
 
-	//L2：锥形 5m90° 12 + 潮湿 12%；领域 3.5m/4s（cd 12）；化雾 4m（cd 6）
-	LevelConfigurations[1].Attack = MakeAttack(12.f, 500.f);
+	//L2：锥形 5m90° 13 + 潮湿 12%；领域 3.5m/4s（cd 12）；化雾 5m（cd 5）
+	LevelConfigurations[1].Attack = MakeAttack(13.f, 500.f);
 	LevelConfigurations[1].Skill = MakeFogDomain(12.f, 350.f, 4.f);
-	LevelConfigurations[1].Move = MakeGhost(6.f, 400.f);
+	LevelConfigurations[1].Move = MakeGhost(5.f, 500.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.3f, TEXT("Breath")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.3f, { MakeTimelineEvent(0.05f, TEXT("Field")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.f, TEXT("Ghost")) });
 
-	//L3：锥形 5m90° 15 + 潮湿 15% + 残留雾团 2m/3s；领域 4m/4s（cd 14）；化雾 5m + 雾带 1.5m/2s（cd 8）
-	LevelConfigurations[2].Attack = MakeAttack(15.f, 500.f);
+	//L3：锥形 5m90° 16 + 潮湿 15% + 残留雾团 2m/3s；领域 4m/4s（cd 14）；化雾 6m + 雾带 1.5m/2.5s（cd 6）
+	LevelConfigurations[2].Attack = MakeAttack(16.f, 500.f);
 	LevelConfigurations[2].Skill = MakeFogDomain(14.f, 400.f, 4.f);
-	LevelConfigurations[2].Move = MakeGhost(8.f, 500.f);
+	LevelConfigurations[2].Move = MakeGhost(6.f, 600.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.8f, {
 		MakeTimelineEvent(0.3f, TEXT("Breath")),
 		MakeTimelineEvent(0.3f, TEXT("Mist")) });

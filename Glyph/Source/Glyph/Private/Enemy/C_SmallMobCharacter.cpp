@@ -121,8 +121,9 @@ void AC_SmallMobCharacter::BeginPlay()
 	State = EMobState::Chase;
 	StateTime = 0.f;
 
-	UE_LOG(LogGlyph, Log, TEXT("%s small mob ready: Mode=%s Interval=%.2f Damage=%.1f"),
-		*GetNameSafe(this), GetModeName(AttackMode), AttackInterval, AttackDamage);
+	UE_LOG(LogGlyph, Log, TEXT("%s small mob ready: Mode=%s Interval=%.2f Damage=%.1f Speed=%.0f"),
+		*GetNameSafe(this), GetModeName(AttackMode), AttackInterval, AttackDamage,
+		IsValid(GetCharacterMovement()) ? GetCharacterMovement()->MaxWalkSpeed : 0.f);
 }
 
 void AC_SmallMobCharacter::Tick(float DeltaSeconds)

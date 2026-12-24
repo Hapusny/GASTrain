@@ -133,8 +133,9 @@ void UC_GlyphInitialPoolWidget::RefreshDialog()
 	if (UnlockText.IsEmpty())UnlockText = TEXT("无额外解锁");
 
 	FString Body = FString::Printf(
-		TEXT("总残响：%d · 可用选项：%d/%d（默认 %d 枚，残响 %s 次解锁其余）\n选择 1 枚作为起手；开局还会随机获得 3 枚不同刻印。"),
-		GlyphGameMode->GetTotalResonance(), UnlockedCount, CurrentOptions.Num(), DefaultCount, *UnlockText);
+		TEXT("总残响：%d · 可用选项：%d/%d（默认 %d 枚；其余刻印需对应残响达 %s 解锁）\n选择 1 枚作为起手；其余刻印通过击杀小怪掉落获得。\n确认后进入 %.1f 秒装配时间：按 Tab 打开刻印库放置刻印（打开刻印库时倒计时暂停）。"),
+		GlyphGameMode->GetTotalResonance(), UnlockedCount, CurrentOptions.Num(), DefaultCount, *UnlockText,
+		GlyphGameMode->GetInitialEquipDuration());
 	if (!LastError.IsEmpty())Body += TEXT("\n") + LastError;
 	BodyText->SetText(FText::FromString(Body));
 
@@ -225,7 +226,7 @@ FString UC_GlyphInitialPoolWidget::DescribeOption(const FGlyphInitialPoolOption&
 	FString Status;
 	if (Option.UnlockResonance <= 0)Status = TEXT("默认");
 	else if (Option.bUnlocked)Status = TEXT("已解锁");
-	else Status = FString::Printf(TEXT("需总残响 %d"), Option.UnlockResonance);
+	else Status = FString::Printf(TEXT("需自身残响 %d"), Option.UnlockResonance);
 
 	return FString::Printf(TEXT("%s  [%s]  · %s"),
 		*Option.GlyphID.ToString(), *ElementName, *Status);

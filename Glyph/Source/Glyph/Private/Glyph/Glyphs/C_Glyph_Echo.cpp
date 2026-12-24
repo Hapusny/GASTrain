@@ -15,9 +15,9 @@ UC_Glyph_Echo::UC_Glyph_Echo()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].BounceCount = 1; LevelParams[0].BounceDamage = 5.f; LevelParams[0].bBounceArea = false; LevelParams[0].KnockbackDistance = 100.f;
-	LevelParams[1].BounceCount = 2; LevelParams[1].BounceDamage = 3.f; LevelParams[1].bBounceArea = false; LevelParams[1].KnockbackDistance = 150.f;
-	LevelParams[2].BounceCount = 3; LevelParams[2].BounceDamage = 3.f; LevelParams[2].bBounceArea = true;  LevelParams[2].KnockbackDistance = 200.f;
+	LevelParams[0].BounceCount = 1; LevelParams[0].BounceDamage = 5.f; LevelParams[0].bBounceArea = false; LevelParams[0].KnockbackDistance = 150.f;
+	LevelParams[1].BounceCount = 2; LevelParams[1].BounceDamage = 3.f; LevelParams[1].bBounceArea = false; LevelParams[1].KnockbackDistance = 200.f;
+	LevelParams[2].BounceCount = 3; LevelParams[2].BounceDamage = 3.f; LevelParams[2].bBounceArea = true;  LevelParams[2].KnockbackDistance = 250.f;
 
 	auto MakeThrow = [](float Damage, float Speed, float Range, float Size)
 	{
@@ -63,30 +63,30 @@ UC_Glyph_Echo::UC_Glyph_Echo()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：回旋 5（12m/s、6m、×1.0）；音波 10 + 弹射 1×5（cd 8）；击退 1m + 后飞 3m（cd 6）
+	//L1：回旋 5（12m/s、6m、×1.0）；音波 10 + 弹射 1×5（cd 8）；击退 1.5m + 后飞 4m（cd 5）
 	LevelConfigurations[0].Attack = MakeThrow(5.f, 1200.f, 600.f, 1.0f);
 	LevelConfigurations[0].Skill = MakeWave(8.f, 10.f);
-	LevelConfigurations[0].Move = MakeMove(6.f, 300.f);
+	LevelConfigurations[0].Move = MakeMove(5.f, 400.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.2f, TEXT("Throw")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.15f, TEXT("Wave")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.3f, {
 		MakeTimelineEvent(0.05f, TEXT("Blast")),
 		MakeTimelineEvent(0.05f, TEXT("Backfly")) });
 
-	//L2：回旋 6（14m/s、8m、×1.3）；音波 12 + 弹射 2×3（cd 10）；击退 1.5m + 后飞 4m（cd 6）
+	//L2：回旋 6（14m/s、8m、×1.3）；音波 12 + 弹射 2×3（cd 10）；击退 2m + 后飞 5m（cd 5）
 	LevelConfigurations[1].Attack = MakeThrow(6.f, 1400.f, 800.f, 1.3f);
 	LevelConfigurations[1].Skill = MakeWave(10.f, 12.f);
-	LevelConfigurations[1].Move = MakeMove(6.f, 400.f);
+	LevelConfigurations[1].Move = MakeMove(5.f, 500.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.2f, TEXT("Throw")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.15f, TEXT("Wave")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.3f, {
 		MakeTimelineEvent(0.05f, TEXT("Blast")),
 		MakeTimelineEvent(0.05f, TEXT("Backfly")) });
 
-	//L3：回旋 7（16m/s、10m、×1.6）；音波 15 + 弹射 3×3 + 每次弹射范围伤害（cd 12）；击退 2m + 后飞 5m（cd 8）
+	//L3：回旋 7（16m/s、10m、×1.6）；音波 15 + 弹射 3×3 + 每次弹射范围伤害（cd 12）；击退 2.5m + 后飞 6m（cd 6）
 	LevelConfigurations[2].Attack = MakeThrow(7.f, 1600.f, 1000.f, 1.6f);
 	LevelConfigurations[2].Skill = MakeWave(12.f, 15.f);
-	LevelConfigurations[2].Move = MakeMove(8.f, 500.f);
+	LevelConfigurations[2].Move = MakeMove(6.f, 600.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.2f, TEXT("Throw")) });
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.15f, TEXT("Wave")) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.3f, {

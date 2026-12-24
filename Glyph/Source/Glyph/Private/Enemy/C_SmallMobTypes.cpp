@@ -26,7 +26,8 @@ AC_SmallMobMelee::AC_SmallMobMelee()
 	WindupTime = 0.35f;
 	RecoverTime = 0.35f;
 	BodyColor = FLinearColor(1.f, 0.3f, 0.12f);
-	SetWalkSpeed(this, 500.f);
+	//移速重排：近战略高于玩家默认（520），步行甩不开，需要冲刺/位移
+	SetWalkSpeed(this, 560.f);
 }
 
 AC_SmallMobRanged::AC_SmallMobRanged()
@@ -41,7 +42,8 @@ AC_SmallMobRanged::AC_SmallMobRanged()
 	ProjectileSpeed = 1200.f;
 	ProjectileClass = AC_SmallMobProjectile::StaticClass();
 	BodyColor = FLinearColor(0.15f, 0.6f, 1.f);
-	SetWalkSpeed(this, 430.f);
+	//移速重排：远程低于玩家，能被近战贴上去
+	SetWalkSpeed(this, 400.f);
 }
 
 AC_SmallMobCharger::AC_SmallMobCharger()
@@ -57,7 +59,8 @@ AC_SmallMobCharger::AC_SmallMobCharger()
 	ChargeHitRadius = 120.f;
 	StaggerTime = 1.5f;
 	BodyColor = FLinearColor(0.85f, 0.62f, 0.18f);
-	SetWalkSpeed(this, 480.f);
+	//移速重排：冲锋高于玩家默认（520），配合 1600 冲锋突进
+	SetWalkSpeed(this, 600.f);
 }
 
 AC_SmallMobBomber::AC_SmallMobBomber()
@@ -70,5 +73,6 @@ AC_SmallMobBomber::AC_SmallMobBomber()
 	ExplodeRadius = 250.f;
 	bExplodeOnKilled = true;
 	BodyColor = FLinearColor(0.72f, 0.12f, 0.58f);
-	SetWalkSpeed(this, 260.f);
+	//移速重排：自爆高速逼近（≈玩家冲刺 702），必须远程击杀或在 250 爆炸半径外引爆
+	SetWalkSpeed(this, 700.f);
 }

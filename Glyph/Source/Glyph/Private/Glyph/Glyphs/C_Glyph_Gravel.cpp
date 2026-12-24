@@ -67,29 +67,29 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：箭 1×10；减速场 3m/2s/20%（cd 8）；遁地 1s（cd 6）
+	//L1：箭 1×10；减速场 3m/2s/20%（cd 8）；遁地 1.2s（cd 6）
 	LevelConfigurations[0].Attack = MakeArrow(10.f);
 	LevelConfigurations[0].Skill = MakeSlowField();
-	LevelConfigurations[0].Move = MakeBurrow(1.f, 600.f);
+	LevelConfigurations[0].Move = MakeBurrow(1.2f, 600.f);
 	LevelConfigurations[0].AttackTimeline = FireTimeline;
 	LevelConfigurations[0].SkillTimeline = FieldTimeline;
-	LevelConfigurations[0].MoveTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.f, TEXT("Emerge")) });
+	LevelConfigurations[0].MoveTimeline = MakeTimeline(1.2f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.2f, TEXT("Emerge")) });
 
-	//L2：上下错位 2×6；减速场 3m/2s/25%（cd 8）；遁地 1.2s（cd 6）
+	//L2：上下错位 2×6；减速场 3m/2s/25%（cd 8）；遁地 1.4s（cd 6）
 	LevelConfigurations[1].Attack = MakeArrow(6.f);
 	LevelConfigurations[1].Skill = MakeSlowField();
-	LevelConfigurations[1].Move = MakeBurrow(1.2f, 720.f);
+	LevelConfigurations[1].Move = MakeBurrow(1.4f, 720.f);
 	LevelConfigurations[1].AttackTimeline = FireTimeline;
 	LevelConfigurations[1].SkillTimeline = FieldTimeline;
-	LevelConfigurations[1].MoveTimeline = MakeTimeline(1.2f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.2f, TEXT("Emerge")) });
+	LevelConfigurations[1].MoveTimeline = MakeTimeline(1.4f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.4f, TEXT("Emerge")) });
 
-	//L3：品字 3×5；禁锢场 3m/2s 禁锢 1s（cd 8）；遁地 1.5s + 破土 10 点/2m（cd 6）
+	//L3：品字 3×5；禁锢场 3m/2s 禁锢 1s（cd 8）；遁地 1.6s + 破土 10 点/2m（cd 6）
 	LevelConfigurations[2].Attack = MakeArrow(5.f);
 	LevelConfigurations[2].Skill = MakeSlowField();
-	LevelConfigurations[2].Move = MakeBurrow(1.5f, 900.f, 10.f);
+	LevelConfigurations[2].Move = MakeBurrow(1.6f, 900.f, 10.f);
 	LevelConfigurations[2].AttackTimeline = FireTimeline;
 	LevelConfigurations[2].SkillTimeline = FieldTimeline;
-	LevelConfigurations[2].MoveTimeline = MakeTimeline(1.5f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.5f, TEXT("Emerge")) });
+	LevelConfigurations[2].MoveTimeline = MakeTimeline(1.6f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.6f, TEXT("Emerge")) });
 
 	//L1 镜像
 	AttackConfiguration = LevelConfigurations[0].Attack;

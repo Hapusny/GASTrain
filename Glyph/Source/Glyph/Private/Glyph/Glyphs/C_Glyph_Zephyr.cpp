@@ -60,11 +60,11 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：飞镖 1×10；风场 圆心前方 4m / 半径 3m / 2s / 牵引中（cd 8）；腾跃 3m（cd 6）
+	//L1：飞镖 1×10；风场 圆心前方 4m / 半径 3m / 2s / 牵引中（cd 8）；腾跃 4m（cd 5）
 	LevelConfigurations[0].Attack = MakeAttack(10.f);
 	LevelConfigurations[0].Attack.SpawnActorContext = MakeHealDart(10.f);
 	LevelConfigurations[0].Skill = MakeSkill(8.f, 0.f, 2.f, 300.f);
-	LevelConfigurations[0].Move = MakeMove(6.f, 300.f);
+	LevelConfigurations[0].Move = MakeMove(5.f, 400.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.15f, TEXT("Throw")) });
@@ -75,11 +75,11 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.05f, TEXT("Leap")) });
 
-	//L2：连射 2×6；风场 圆心前方 4.5m / 半径 3.5m / 2.5s / 牵引强（cd 10）；腾跃 4m（cd 6）
+	//L2：连射 2×6；风场 圆心前方 4.5m / 半径 3.5m / 2.5s / 牵引强（cd 10）；腾跃 5m（cd 5）
 	LevelConfigurations[1].Attack = MakeAttack(6.f);
 	LevelConfigurations[1].Attack.SpawnActorContext = MakeHealDart(6.f);
 	LevelConfigurations[1].Skill = MakeSkill(10.f, 0.f, 2.5f, 350.f);
-	LevelConfigurations[1].Move = MakeMove(6.f, 400.f);
+	LevelConfigurations[1].Move = MakeMove(5.f, 500.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.1f, TEXT("Throw")),
@@ -91,11 +91,11 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.05f, TEXT("Leap")) });
 
-	//L3：扇形 3×5 追踪；风场 圆心前方 5m / 半径 4m / 3s / 牵引强 + 结束爆散 15 击飞（cd 12）；腾跃 5m（cd 8）
+	//L3：扇形 3×5 追踪；风场 圆心前方 5m / 半径 4m / 3s / 牵引强 + 结束爆散 15 击飞（cd 12）；腾跃 6m（cd 6）
 	LevelConfigurations[2].Attack = MakeAttack(5.f);
 	LevelConfigurations[2].Attack.SpawnActorContext = MakeHealDart(5.f);
 	LevelConfigurations[2].Skill = MakeSkill(12.f, 15.f, 3.f, 400.f);
-	LevelConfigurations[2].Move = MakeMove(8.f, 500.f);
+	LevelConfigurations[2].Move = MakeMove(6.f, 600.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.15f, TEXT("Throw")) });

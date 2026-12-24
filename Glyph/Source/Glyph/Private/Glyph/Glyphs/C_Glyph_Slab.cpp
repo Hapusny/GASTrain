@@ -15,9 +15,9 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].GuardPercent = 0.20f; LevelParams[0].bCounterShield = false; LevelParams[0].bBlockShield = false;
-	LevelParams[1].GuardPercent = 0.25f; LevelParams[1].bCounterShield = false; LevelParams[1].bBlockShield = false;
-	LevelParams[2].GuardPercent = 0.30f; LevelParams[2].bCounterShield = true;  LevelParams[2].bBlockShield = true;
+	LevelParams[0].GuardPercent = 0.25f; LevelParams[0].bCounterShield = false; LevelParams[0].bBlockShield = false;
+	LevelParams[1].GuardPercent = 0.30f; LevelParams[1].bCounterShield = false; LevelParams[1].bBlockShield = false;
+	LevelParams[2].GuardPercent = 0.35f; LevelParams[2].bCounterShield = true;  LevelParams[2].bBlockShield = true;
 
 	auto MakeAttack = [](float Damage)
 	{
@@ -50,10 +50,10 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：持盾 20% + 盾击 10（2.3s 时间轴）；盾反 0.4s 前摇 + 1.5s（cd 10）；格挡 0.3s 前摇 + 1.5s（cd 6）
-	LevelConfigurations[0].Attack = MakeAttack(10.f);
-	LevelConfigurations[0].Skill = MakeCounter(10.f, 15.f, 200.f, 1.5f);
-	LevelConfigurations[0].Move = MakeBlock(6.f, 1.5f);
+	//L1：持盾 25% + 盾击 12（2.3s 时间轴）；盾反 0.4s 前摇 + 1.5s（cd 10）；格挡 0.3s 前摇 + 2s（cd 5）
+	LevelConfigurations[0].Attack = MakeAttack(12.f);
+	LevelConfigurations[0].Skill = MakeCounter(10.f, 18.f, 200.f, 1.5f);
+	LevelConfigurations[0].Move = MakeBlock(5.f, 2.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(2.3f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.3f, TEXT("Guard")),
@@ -61,14 +61,14 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(1.9f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.4f, TEXT("Counter")) });
-	LevelConfigurations[0].MoveTimeline = MakeTimeline(1.8f, {
+	LevelConfigurations[0].MoveTimeline = MakeTimeline(2.3f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.3f, TEXT("Block")) });
 
-	//L2：持盾 25% + 盾击 12；盾反 0.3s 前摇 + 2s（cd 12）；格挡 0.2s 前摇 + 2s（cd 6）
-	LevelConfigurations[1].Attack = MakeAttack(12.f);
-	LevelConfigurations[1].Skill = MakeCounter(12.f, 18.f, 250.f, 2.f);
-	LevelConfigurations[1].Move = MakeBlock(6.f, 2.f);
+	//L2：持盾 30% + 盾击 14；盾反 0.3s 前摇 + 2s（cd 12）；格挡 0.2s 前摇 + 2.5s（cd 5）
+	LevelConfigurations[1].Attack = MakeAttack(14.f);
+	LevelConfigurations[1].Skill = MakeCounter(12.f, 21.f, 250.f, 2.f);
+	LevelConfigurations[1].Move = MakeBlock(5.f, 2.5f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(2.3f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.3f, TEXT("Guard")),
@@ -76,14 +76,14 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(2.3f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.3f, TEXT("Counter")) });
-	LevelConfigurations[1].MoveTimeline = MakeTimeline(2.2f, {
+	LevelConfigurations[1].MoveTimeline = MakeTimeline(2.7f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.2f, TEXT("Block")) });
 
-	//L3：持盾 30% + 盾击 15；盾反 0.2s 前摇 + 2.5s 反击 22 / 3m + 护盾（cd 15）；格挡 0.1s 前摇 + 2.5s + 护盾（cd 8）
-	LevelConfigurations[2].Attack = MakeAttack(15.f);
-	LevelConfigurations[2].Skill = MakeCounter(15.f, 22.f, 300.f, 2.5f);
-	LevelConfigurations[2].Move = MakeBlock(8.f, 2.5f);
+	//L3：持盾 35% + 盾击 18；盾反 0.2s 前摇 + 2.5s 反击 26 / 3m + 护盾（cd 15）；格挡 0.1s 前摇 + 3s + 护盾（cd 6）
+	LevelConfigurations[2].Attack = MakeAttack(18.f);
+	LevelConfigurations[2].Skill = MakeCounter(15.f, 26.f, 300.f, 2.5f);
+	LevelConfigurations[2].Move = MakeBlock(6.f, 3.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(2.3f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.3f, TEXT("Guard")),
@@ -91,7 +91,7 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(2.7f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.2f, TEXT("Counter")) });
-	LevelConfigurations[2].MoveTimeline = MakeTimeline(2.6f, {
+	LevelConfigurations[2].MoveTimeline = MakeTimeline(3.1f, {
 		MakeTimelineEvent(0.f, TEXT("Begin")),
 		MakeTimelineEvent(0.1f, TEXT("Block")) });
 

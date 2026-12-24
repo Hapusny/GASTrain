@@ -66,26 +66,26 @@ UC_Glyph_Dewdrop::UC_Glyph_Dewdrop()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：蓄力 1.2s（10→20）；环绕 1 颗 ×10 / 4s（cd 5）；隐身 2s（cd 6）
+	//L1：蓄力 1.2s（10→20）；环绕 1 颗 ×10 / 4s（cd 5）；隐身 2.5s（cd 5）
 	LevelConfigurations[0].Attack = MakeAttack(10.f, 1.2f);
 	LevelConfigurations[0].Skill = MakeOrbitSkill(5.f, 10.f, 4.f);
-	LevelConfigurations[0].Move = MakeStealth(6.f, 2.f);
+	LevelConfigurations[0].Move = MakeStealth(5.f, 2.5f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Stealth")) });
 
-	//L2：蓄力 0.9s（12→24）；环绕 2 颗 ×6 / 5s（cd 7）；隐身 2.5s（cd 6）
+	//L2：蓄力 0.9s（12→24）；环绕 2 颗 ×6 / 5s（cd 7）；隐身 3s（cd 5）
 	LevelConfigurations[1].Attack = MakeAttack(12.f, 0.9f);
 	LevelConfigurations[1].Skill = MakeOrbitSkill(7.f, 6.f, 5.f);
-	LevelConfigurations[1].Move = MakeStealth(6.f, 2.5f);
+	LevelConfigurations[1].Move = MakeStealth(5.f, 3.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Stealth")) });
 
-	//L3：蓄力 0.6s（15→30）；环绕 3 颗 ×5 / 6s + 连段合体（cd 9）；隐身 3s（cd 8）
+	//L3：蓄力 0.6s（15→30）；环绕 3 颗 ×5 / 6s + 连段合体（cd 9）；隐身 3.5s（cd 6）
 	LevelConfigurations[2].Attack = MakeAttack(15.f, 0.6f);
 	LevelConfigurations[2].Skill = MakeOrbitSkill(9.f, 5.f, 6.f);
-	LevelConfigurations[2].Move = MakeStealth(8.f, 3.f);
+	LevelConfigurations[2].Move = MakeStealth(6.f, 3.5f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(6.f, { MakeTimelineEvent(0.1f, TEXT("Spawn")) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Stealth")) });

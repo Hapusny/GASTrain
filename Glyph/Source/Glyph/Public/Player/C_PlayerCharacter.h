@@ -109,7 +109,57 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|Camera")
 	void SkipCameraTransition();
 
+	//移速重排：C++ 接管玩家默认移速（覆盖 BP 的 600）；Shift 冲刺消耗体力
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement", meta = (ClampMin = "1.0"))
+	float BaseMoveSpeed = 520.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "1.0"))
+	float SprintSpeedMultiplier = 1.35f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "1.0"))
+	float MaxStamina = 100.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "0.0"))
+	float StaminaDrainPerSecond = 22.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "0.0"))
+	float StaminaRegenPerSecond = 16.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "0.0"))
+	float StaminaRegenDelay = 0.8f;
+
+	//耗尽后体力回到该值才能再次冲刺
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "0.0"))
+	float StaminaResumeThreshold = 20.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "C|Movement|Sprint", meta = (ClampMin = "0.0"))
+	float SprintMinVelocity = 20.f;
+
+	UFUNCTION(BlueprintPure, Category = "C|Movement|Sprint")
+	float GetStamina() const { return Stamina; }
+
+	UFUNCTION(BlueprintPure, Category = "C|Movement|Sprint")
+	float GetMaxStamina() const { return MaxStamina; }
+
+	UFUNCTION(BlueprintPure, Category = "C|Movement|Sprint")
+	bool IsSprinting() const { return bSprinting; }
+
+	UFUNCTION(BlueprintPure, Category = "C|Movement|Sprint")
+	bool IsSprintExhausted() const { return bSprintExhausted; }
+
+	//调试：强制冲刺开关（Glyph.Sprint <On|Off>）
+	UFUNCTION(BlueprintCallable, Category = "C|Movement|Sprint")
+	void SetSprintForced(bool bForced) { bDebugSprintForced = bForced; }
+
+	UFUNCTION(BlueprintPure, Category = "C|Movement|Sprint")
+	bool IsSprintForced() const { return bDebugSprintForced; }
+
 private:
+	//移速/体力：每帧结算 Shift 冲刺与体力消耗/回复（在 BaseCharacter 移速结算之前调用）
+	void UpdateSprintAndStamina(float DeltaSeconds);
+
+	void SetSprintingState(bool bNewSprint);
+
 	UFUNCTION()
 	void HandleFlowChanged(EGamePhase NewPhase, int32 NewLayer);
 
@@ -143,4 +193,15 @@ private:
 	FVector TransitionStartSocketOffset = FVector::ZeroVector;
 
 	float TransitionStartFOV = 90.f;
+
+	//体力/冲刺状态（不写存档，重开/重载自动重置）
+	float Stamina = 0.f;
+
+	float StaminaRegenDelayRemaining = 0.f;
+
+	bool bSprinting = false;
+
+	bool bSprintExhausted = false;
+
+	bool bDebugSprintForced = false;
 };

@@ -9,6 +9,7 @@
 class AC_EnemyBase;
 
 //D1-2：单层流程阶段
+//流程控制：StartScreen（开始界面）与 Equip（初始刻印装配窗口）追加在末尾，保持已有枚举值不变
 UENUM(BlueprintType)
 enum class EGamePhase : uint8
 {
@@ -20,7 +21,9 @@ enum class EGamePhase : uint8
 	Epiphany,
 	Fall,
 	PlayerDeath,
-	Victory
+	Victory,
+	StartScreen,
+	Equip
 };
 
 //D1-4：Boss 体型，决定功能槽数量、槽位概率与生命倍率
@@ -108,3 +111,44 @@ struct FLayerConfig
 
 //D1-2：GameState 向 UI 广播阶段/层变化
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FGameFlowChanged, EGamePhase, NewPhase, int32, NewLayer);
+
+//流程控制：本轮残响收获明细（按刻印 ID 汇总）
+USTRUCT(BlueprintType)
+struct FRunResonanceGain
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	FName GlyphID;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	int32 Amount = 0;
+};
+
+//流程控制：死亡/通关结算数据；进入 PlayerDeath / Victory 时按本轮开始时的元存档快照对比生成
+USTRUCT(BlueprintType)
+struct FRunResultSummary
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	bool bVictory = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	int32 LayerReached = 1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	int32 LayerCount = 1;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	int32 TotalResonanceGained = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	TArray<FRunResonanceGain> ResonanceGains;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	TArray<FName> NewlyUnlockedPoolIDs;
+
+	UPROPERTY(BlueprintReadOnly, Category = "C|Flow")
+	int32 TotalResonanceAfter = 0;
+};

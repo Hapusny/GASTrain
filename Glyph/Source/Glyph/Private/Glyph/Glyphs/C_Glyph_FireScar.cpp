@@ -57,29 +57,29 @@ UC_Glyph_FireScar::UC_Glyph_FireScar()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：前方斩 10；劈砍 10 + 剑气 10（cd 6）；突刺 2m / 10（cd 6）
-	LevelConfigurations[0].Attack = MakeCtx(10.f, AttackSize);
+	//L1：前方斩 12；劈砍 10 + 剑气 10（cd 6）；突刺 3m / 10（cd 6）
+	LevelConfigurations[0].Attack = MakeCtx(12.f, AttackSize);
 	LevelConfigurations[0].Skill = MakeCtx(10.f, SkillSize, 6.f);
 	LevelConfigurations[0].Skill.SpawnActorContext = MakeQiSpawn(10.f, SwordQiSize);
-	LevelConfigurations[0].Move = MakeCtx(10.f, MoveSize, 6.f, 200.f);
+	LevelConfigurations[0].Move = MakeCtx(10.f, MoveSize, 6.f, 300.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.4f, TEXT("Hit")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.2f, TEXT("Strike")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.05f, TEXT("Thrust")) });
 
-	//L2：2 连 ×6；劈砍 12 + 十字剑气 12（cd 8）；突刺 3m / 12（cd 6）
-	LevelConfigurations[1].Attack = MakeCtx(6.f, AttackSize);
+	//L2：2 连 ×7；劈砍 12 + 十字剑气 12（cd 8）；突刺 4m / 12（cd 6）
+	LevelConfigurations[1].Attack = MakeCtx(7.f, AttackSize);
 	LevelConfigurations[1].Skill = MakeCtx(12.f, SkillSize, 8.f);
 	LevelConfigurations[1].Skill.SpawnActorContext = MakeQiSpawn(12.f, CrossSwordQiSize);
-	LevelConfigurations[1].Move = MakeCtx(12.f, MoveSize, 6.f, 300.f);
+	LevelConfigurations[1].Move = MakeCtx(12.f, MoveSize, 6.f, 400.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.25f, TEXT("Hit")), MakeTimelineEvent(0.75f, TEXT("Hit")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.2f, TEXT("Strike")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.05f, TEXT("Thrust")) });
 
-	//L3：周身斩 15；3 段横斩 ×5（3 道剑气，cd 10）；突刺 4m / 15 + 剑痕场 2s（cd 6）
-	LevelConfigurations[2].Attack = MakeCtx(15.f, RadialSize);
+	//L3：周身斩 18；3 段横斩 ×5（3 道剑气，cd 10）；突刺 5m / 15 + 剑痕场 2s（cd 6）
+	LevelConfigurations[2].Attack = MakeCtx(18.f, RadialSize);
 	LevelConfigurations[2].Skill = MakeCtx(5.f, SkillSize, 10.f);
 	LevelConfigurations[2].Skill.SpawnActorContext = MakeQiSpawn(5.f, SwordQiSize);
-	LevelConfigurations[2].Move = MakeCtx(15.f, MoveSize, 6.f, 400.f, 2.f);
+	LevelConfigurations[2].Move = MakeCtx(15.f, MoveSize, 6.f, 500.f, 2.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.5f, TEXT("Hit")) });
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(1.f, {
 		MakeTimelineEvent(0.15f, TEXT("Stage")),

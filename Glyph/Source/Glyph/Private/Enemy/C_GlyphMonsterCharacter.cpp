@@ -19,6 +19,7 @@
 #include "Engine/World.h"
 #include "Enemy/C_EnemyHealthBar.h"
 #include "GameplayEffect.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Glyph/VFX/C_GreyFxActor.h"
@@ -603,6 +604,11 @@ float AC_GlyphMonsterCharacter::GetSizeScaleValue(const TArray<float>& Scales, f
 	return Scales.IsValidIndex(Index) ? Scales[Index] : Default;
 }
 
+float AC_GlyphMonsterCharacter::GetBossMoveSpeed() const
+{
+	return GetSizeScaleValue(BossMoveSpeeds, 600.f);
+}
+
 float AC_GlyphMonsterCharacter::GetBossRangeScale() const
 {
 	return GetSizeScaleValue(BossRangeScales, 1.f);
@@ -792,8 +798,16 @@ void AC_GlyphMonsterCharacter::ApplyBossConfiguration(EBossSize InSize, const TA
     }
     SetActorScale3D(FVector(VisualScale));
 
-    UE_LOG(LogGlyph, Log, TEXT("%s boss configured: Size=%d Scale=%.2f Slots=%d"),
-        *GetNameSafe(this), static_cast<int32>(InSize), VisualScale, Assignments.Num());
+    //移速重排：Boss 移速按体型（小 600 / 中 560 / 大 530 / 巨 500）；同时写 BaseWalkSpeed 供 AC_BaseCharacter::Tick 结算
+    const float MoveSpeed = GetBossMoveSpeed();
+    if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+    {
+        Movement->MaxWalkSpeed = MoveSpeed;
+    }
+    BaseWalkSpeed = MoveSpeed;
+
+    UE_LOG(LogGlyph, Log, TEXT("%s boss configured: Size=%d Scale=%.2f Speed=%.0f RangeX=%.2f Slots=%d"),
+        *GetNameSafe(this), static_cast<int32>(InSize), VisualScale, MoveSpeed, GetBossRangeScale(), Assignments.Num());
 
     GiveGlyphAtSlots(Assignments);
 }

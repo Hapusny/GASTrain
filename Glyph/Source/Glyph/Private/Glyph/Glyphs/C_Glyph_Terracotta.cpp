@@ -68,28 +68,28 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：冲撞 10/索敌 4m；投石 1 臂 ×10（cd 8）；嘲讽 20 血 / 3s + 后翻 2m（cd 6）
+	//L1：冲撞 10/索敌 4m；投石 1 臂 ×10（cd 8）；嘲讽 20 血 / 3s + 后翻 3m（cd 5）
 	LevelConfigurations[0].Attack = MakeAttack(10.f);
 	LevelConfigurations[0].Skill = MakeTurret(8.f, 10.f);
-	LevelConfigurations[0].Move = MakeTaunt(6.f, 200.f, 3.f);
+	LevelConfigurations[0].Move = MakeTaunt(5.f, 300.f, 3.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.05f, TEXT("Flip")) });
 
-	//L2：冲撞 12/索敌 5m；投石 2 臂 ×6（cd 10）；嘲讽 30 血 / 4s + 后翻 3m（cd 6）
+	//L2：冲撞 12/索敌 5m；投石 2 臂 ×6（cd 10）；嘲讽 30 血 / 4s + 后翻 4m（cd 5）
 	LevelConfigurations[1].Attack = MakeAttack(12.f);
 	LevelConfigurations[1].Skill = MakeTurret(10.f, 6.f);
-	LevelConfigurations[1].Move = MakeTaunt(6.f, 300.f, 4.f);
+	LevelConfigurations[1].Move = MakeTaunt(5.f, 400.f, 4.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, {
 		MakeTimelineEvent(0.05f, TEXT("Flip")) });
 
-	//L3：冲撞 9/索敌 6m + 分裂 2×3；投石 3 臂 ×5（cd 12）；嘲讽 40 血 / 5s + 被毁爆炸 2m/5 + 后翻 4m（cd 7）
+	//L3：冲撞 9/索敌 6m + 分裂 2×3；投石 3 臂 ×5（cd 12）；嘲讽 40 血 / 5s + 被毁爆炸 2m/5 + 后翻 5m（cd 6）
 	LevelConfigurations[2].Attack = MakeAttack(9.f);
 	LevelConfigurations[2].Skill = MakeTurret(12.f, 5.f);
-	LevelConfigurations[2].Move = MakeTaunt(7.f, 400.f, 5.f);
+	LevelConfigurations[2].Move = MakeTaunt(6.f, 500.f, 5.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.6f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(0.8f, { MakeTimelineEvent(0.15f, TEXT("Spawn")) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.5f, {

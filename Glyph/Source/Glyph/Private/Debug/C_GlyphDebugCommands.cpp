@@ -849,7 +849,7 @@ namespace GlyphDebugCommands
 
 		if (Args.Num() < 1)
 		{
-			Report(TEXT("Usage: Glyph.Phase <None|LayerStart|MobWave|BossTransition|BossWave|Epiphany|Fall|PlayerDeath|Victory>"), false);
+			Report(TEXT("Usage: Glyph.Phase <None|LayerStart|MobWave|BossTransition|BossWave|Epiphany|Fall|PlayerDeath|Victory|StartScreen|Equip>"), false);
 			return;
 		}
 
@@ -883,6 +883,198 @@ namespace GlyphDebugCommands
 		}
 	}
 
+	//流程控制：开始界面 → 进入循环（等价开始界面「进入循环」按钮）
+	void HandleEnterLoop(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.EnterLoop: C_GameMode not found"), false);
+			return;
+		}
+
+		const bool bEntered = GameMode->EnterLoop();
+		const UEnum* PhaseEnum = StaticEnum<EGamePhase>();
+		const FString PhaseName = IsValid(PhaseEnum)
+			? PhaseEnum->GetNameStringByValue(static_cast<int64>(GameMode->GetCurrentPhase()))
+			: TEXT("Unknown");
+		Report(FString::Printf(TEXT("Glyph.EnterLoop: %s (Phase=%s)"),
+			bEntered ? TEXT("entered loop") : TEXT("rejected"), *PhaseName), bEntered);
+	}
+
+	//流程控制：结算界面 → 回到开始界面（等价结算按钮，重载当前关卡）
+	void HandleReturnToStart(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.ReturnToStart: C_GameMode not found"), false);
+			return;
+		}
+
+		const bool bRequested = GameMode->ReturnToStartScreen();
+		Report(FString::Printf(TEXT("Glyph.ReturnToStart: %s"),
+			bRequested ? TEXT("reloading to StartScreen") : TEXT("rejected (only PlayerDeath/Victory)")), bRequested);
+	}
+
+	//流程控制：结算界面 → 再来一局（等价结算按钮，重载并带 StartLoop=1）
+	void HandleRestart(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Restart: C_GameMode not found"), false);
+			return;
+		}
+
+		const EGamePhase Phase = GameMode->GetCurrentPhase();
+		if (Phase != EGamePhase::PlayerDeath && Phase != EGamePhase::Victory)
+		{
+			Report(FString::Printf(TEXT("Glyph.Restart: rejected (Phase=%d; only PlayerDeath/Victory)"), static_cast<int32>(Phase)), false);
+			return;
+		}
+
+		GameMode->RequestRestart();
+		Report(TEXT("Glyph.Restart: reloading with StartLoop=1"), true);
+	}
+
+	//流程控制：清空元存档（等价残响图鉴里的「清理存档」按钮）
+	void HandleClearSave(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.ClearSave: C_GameMode not found"), false);
+			return;
+		}
+
+		GameMode->ClearMetaProgress();
+		const int32 UnlockedCount = GameMode->GetInitialPoolOptions().FilterByPredicate(
+			[](const FGlyphInitialPoolOption& Option) { return Option.bUnlocked; }).Num();
+		Report(FString::Printf(TEXT("Glyph.ClearSave: cleared (total resonance=%d, initial pool unlocked=%d)"),
+			GameMode->GetTotalResonance(), UnlockedCount), true);
+	}
+
+	//关卡配置：打印当前生效的 5 层配置与推算 HP（C++ 平衡表接管后用于验证）
+	void HandleLayerConfig(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.LayerConfig: C_GameMode not found"), false);
+			return;
+		}
+
+		const TArray<FLayerConfig>& Configs = GameMode->GetLayerConfigs();
+		auto SizeHealthMult = [](EBossSize Size)
+		{
+			switch (Size)
+			{
+			case EBossSize::Medium: return 1.6f;
+			case EBossSize::Large:  return 2.8f;
+			case EBossSize::Giant:  return 4.5f;
+			default:                return 1.f;
+			}
+		};
+		constexpr float BaseHealth = 100.f;
+
+		UE_LOG(LogGlyph, Log, TEXT("Glyph.LayerConfig: %d active layers (base HP %.0f)"), Configs.Num(), BaseHealth);
+		for (int32 Index = 0; Index < Configs.Num(); ++Index)
+		{
+			const FLayerConfig& Config = Configs[Index];
+
+			FString Mix;
+			for (const TPair<TSubclassOf<AC_EnemyBase>, float>& Pair : Config.MobWeight)
+			{
+				const FString Name = IsValid(Pair.Key.Get()) ? Pair.Key->GetName() : TEXT("Invalid");
+				const FString Entry = FString::Printf(TEXT("%s:%.0f"), *Name, Pair.Value);
+				Mix += Mix.IsEmpty() ? Entry : TEXT(", ") + Entry;
+			}
+
+			const float MobHP = BaseHealth * Config.MobHealthScale;
+			const float TotalMobHP = MobHP * FMath::Max(0, Config.MobCount);
+			const FBossSizeWeights& Weights = Config.BossSizeWeights;
+			const float WeightSum = FMath::Max(0.f, Weights.Small) + FMath::Max(0.f, Weights.Medium)
+				+ FMath::Max(0.f, Weights.Large) + FMath::Max(0.f, Weights.Giant);
+			const float WeightedMult = WeightSum > 0.f
+				? (Weights.Small * 1.f + Weights.Medium * SizeHealthMult(EBossSize::Medium)
+					+ Weights.Large * SizeHealthMult(EBossSize::Large) + Weights.Giant * SizeHealthMult(EBossSize::Giant)) / WeightSum
+				: 1.f;
+			const float BossHPBase = BaseHealth * Config.BossHealthScale;
+
+			UE_LOG(LogGlyph, Log, TEXT("  Layer %d: Mobs=%d [%s] MobHP=%.0f TotalMobHP=%.0f | BossScale=%.2f BossHP(S/M/L/G)=%.0f/%.0f/%.0f/%.0f Expected=%.0f | Sizes=%.2f/%.2f/%.2f/%.2f Variant=%s Anomaly=%s LightOverride=%s FogOverride=%s"),
+				Index + 1, Config.MobCount, *Mix, MobHP, TotalMobHP,
+				Config.BossHealthScale,
+				BossHPBase * 1.f, BossHPBase * SizeHealthMult(EBossSize::Medium),
+				BossHPBase * SizeHealthMult(EBossSize::Large), BossHPBase * SizeHealthMult(EBossSize::Giant),
+				BossHPBase * WeightedMult,
+				Weights.Small, Weights.Medium, Weights.Large, Weights.Giant,
+				Config.bEnableVariantSlot ? TEXT("true") : TEXT("false"),
+				Config.AnomalyType.IsNone() ? TEXT("None") : *Config.AnomalyType.ToString(),
+				Config.bOverrideDirectionalLight ? TEXT("true") : TEXT("false"),
+				Config.bOverrideFog ? TEXT("true") : TEXT("false"));
+		}
+
+		Report(FString::Printf(TEXT("Glyph.LayerConfig: %d layers (use Glyph.Layer <1-%d> + Glyph.Phase to test one)"),
+			Configs.Num(), Configs.Num()), Configs.Num() > 0);
+	}
+
+	//关卡配置：切换当前层（配合 Glyph.Phase LayerStart/MobWave/BossWave 检查各层环境/配比/体型）
+	void HandleLayer(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_GameMode* GameMode = GetGameMode(World);
+		if (!IsValid(GameMode))
+		{
+			Report(TEXT("Glyph.Layer: C_GameMode not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(TEXT("Usage: Glyph.Layer <1-5>"), false);
+			return;
+		}
+
+		const int32 Layer = FCString::Atoi(*Args[0]);
+		const bool bOk = GameMode->SetCurrentLayer(Layer);
+		Report(FString::Printf(TEXT("Glyph.Layer: %s (Layer=%d/%d)"),
+			bOk ? TEXT("set") : TEXT("rejected"), GameMode->GetCurrentLayer(), GameMode->GetLayerCount()), bOk);
+	}
+
+	//移速/体力：强制冲刺开关（PIE / 无头冒烟用；On 时视为持续移动，即使站着也会消耗体力）
+	void HandleSprint(const TArray<FString>& Args, UWorld* World)
+	{
+		AC_PlayerCharacter* PlayerCharacter = IsValid(World)
+			? Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(World, 0))
+			: nullptr;
+		if (!IsValid(PlayerCharacter))
+		{
+			Report(TEXT("Glyph.Sprint: player character not found"), false);
+			return;
+		}
+
+		if (Args.Num() < 1)
+		{
+			Report(FString::Printf(TEXT("Glyph.Sprint: forced=%s sprinting=%s exhausted=%s stamina=%.0f/%.0f"),
+				PlayerCharacter->IsSprintForced() ? TEXT("true") : TEXT("false"),
+				PlayerCharacter->IsSprinting() ? TEXT("true") : TEXT("false"),
+				PlayerCharacter->IsSprintExhausted() ? TEXT("true") : TEXT("false"),
+				PlayerCharacter->GetStamina(), PlayerCharacter->GetMaxStamina()), true);
+			return;
+		}
+
+		const bool bOn = Args[0].Equals(TEXT("On"), ESearchCase::IgnoreCase) || Args[0].Equals(TEXT("1"));
+		const bool bOff = Args[0].Equals(TEXT("Off"), ESearchCase::IgnoreCase) || Args[0].Equals(TEXT("0"));
+		if (!bOn && !bOff)
+		{
+			Report(TEXT("Usage: Glyph.Sprint <On|Off>"), false);
+			return;
+		}
+
+		PlayerCharacter->SetSprintForced(bOn);
+		Report(FString::Printf(TEXT("Glyph.Sprint: forced %s"), bOn ? TEXT("On") : TEXT("Off")), true);
+	}
+
 	//D2-4：初始池查看/完成（List|Auto|<GlyphID>）
 	void HandleInitialPool(const TArray<FString>& Args, UWorld* World)
 	{
@@ -905,8 +1097,9 @@ namespace GlyphDebugCommands
 
 			for (const FGlyphInitialPoolOption& Option : Options)
 			{
-				UE_LOG(LogGlyph, Log, TEXT("  InitialPool %s Threshold=%d Unlocked=%s Class=%s"),
+				UE_LOG(LogGlyph, Log, TEXT("  InitialPool %s NeedResonance=%d Resonance=%d Unlocked=%s Class=%s"),
 					*Option.GlyphID.ToString(), Option.UnlockResonance,
+					GameMode->GetResonanceCount(Option.GlyphID),
 					Option.bUnlocked ? TEXT("true") : TEXT("false"),
 					*GetNameSafe(Option.GlyphClass.Get()));
 			}
@@ -1743,13 +1936,48 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphCastCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphPhaseCommand(
 	TEXT("Glyph.Phase"),
-	TEXT("Placeholder: force game phase (available in D1). Usage: Glyph.Phase <Phase>"),
+	TEXT("Force game phase. Usage: Glyph.Phase <None|LayerStart|MobWave|BossTransition|BossWave|Epiphany|Fall|PlayerDeath|Victory|StartScreen|Equip>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePhase));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphSkipCommand(
 	TEXT("Glyph.Skip"),
 	TEXT("Placeholder: skip the current transition (available in D1)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSkip));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphEnterLoopCommand(
+	TEXT("Glyph.EnterLoop"),
+	TEXT("Enter the loop from the start screen (same as the start screen button)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleEnterLoop));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphReturnToStartCommand(
+	TEXT("Glyph.ReturnToStart"),
+	TEXT("From death/victory result screen: reload to the start screen (same as the result button)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleReturnToStart));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphRestartCommand(
+	TEXT("Glyph.Restart"),
+	TEXT("From death/victory result screen: restart the run directly with StartLoop=1 (same as the result button)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleRestart));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphClearSaveCommand(
+	TEXT("Glyph.ClearSave"),
+	TEXT("Clear meta progress (same as the clear-save button in the codex)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleClearSave));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphLayerConfigCommand(
+	TEXT("Glyph.LayerConfig"),
+	TEXT("Dump the active 5-layer config with derived HP totals (C++ balance table)."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleLayerConfig));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphLayerCommand(
+	TEXT("Glyph.Layer"),
+	TEXT("Set the current layer for testing. Usage: Glyph.Layer <1-5>"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleLayer));
+
+static FAutoConsoleCommandWithWorldAndArgs GlyphSprintCommand(
+	TEXT("Glyph.Sprint"),
+	TEXT("Force player sprint for testing. Usage: Glyph.Sprint <On|Off> (no args prints stamina state)"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandleSprint));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphUnlockAllCommand(
 	TEXT("Glyph.UnlockAll"),

@@ -48,26 +48,26 @@ UC_Glyph_EmberShard::UC_Glyph_EmberShard()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：拳 8；前方 3 颗粉尘（cd 7，1s）；翻滚 2m（cd 5）
-	LevelConfigurations[0].Attack = MakeAttack(8.f);
+	//L1：拳 10；前方 3 颗粉尘（cd 7，1s）；翻滚 3m（cd 5）
+	LevelConfigurations[0].Attack = MakeAttack(10.f);
 	LevelConfigurations[0].Skill = MakeSkill(7.f, 0.f);
-	LevelConfigurations[0].Move = MakeRoll(5.f, 200.f);
+	LevelConfigurations[0].Move = MakeRoll(5.f, 300.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.4f, { MakeTimelineEvent(0.2f, TEXT("Hit")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.3f, TEXT("Spawn")) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Roll")) });
 
-	//L2：2 连 ×5；周身 4 颗粉尘（cd 9，1s）；翻滚 3m（cd 5）
-	LevelConfigurations[1].Attack = MakeAttack(5.f);
+	//L2：2 连 ×6；周身 4 颗粉尘（cd 9，1s）；翻滚 4m（cd 5）
+	LevelConfigurations[1].Attack = MakeAttack(6.f);
 	LevelConfigurations[1].Skill = MakeSkill(9.f, 0.f);
-	LevelConfigurations[1].Move = MakeRoll(5.f, 300.f);
+	LevelConfigurations[1].Move = MakeRoll(5.f, 400.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.15f, TEXT("Hit")), MakeTimelineEvent(0.35f, TEXT("Hit")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(1.f, { MakeTimelineEvent(0.3f, TEXT("Spawn")) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Roll")) });
 
-	//L3：3 连 ×4；周身 5 颗粉尘 + 炸气 2m/5 点（cd 12，1.5s）；翻滚 4m（cd 6）
-	LevelConfigurations[2].Attack = MakeAttack(4.f);
-	LevelConfigurations[2].Skill = MakeSkill(12.f, 5.f);
-	LevelConfigurations[2].Move = MakeRoll(6.f, 400.f);
+	//L3：3 连 ×5；周身 5 颗粉尘 + 炸气 2m/8 点（cd 12，1.5s）；翻滚 5m（cd 6）
+	LevelConfigurations[2].Attack = MakeAttack(5.f);
+	LevelConfigurations[2].Skill = MakeSkill(12.f, 8.f);
+	LevelConfigurations[2].Move = MakeRoll(6.f, 500.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.6f, {
 		MakeTimelineEvent(0.1f, TEXT("Hit")),
 		MakeTimelineEvent(0.3f, TEXT("Hit")),

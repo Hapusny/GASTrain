@@ -76,10 +76,8 @@ private:
 	//D1-5：转场中按战斗键时跳过相机转场与 BossTransition；返回是否吞掉本次输入
 	bool TrySkipCameraTransition();
 
-	//D1-7：死亡阶段冻结操作，任一确认键请求重开
-	bool IsPlayerDeathPhase() const;
-
-	void ConfirmRestart();
+	//流程控制：开始界面 / 死亡结算 / 通关结算阶段冻结战斗操作（由 UI 按钮处理）
+	bool IsGameplayInputBlocked() const;
 
 	bool bLookingMenu = false;
 };

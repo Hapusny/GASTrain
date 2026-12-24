@@ -15,9 +15,12 @@ class UC_GlyphEpiphanyWidget;
 class UC_GlyphInitialPoolWidget;
 class UC_GlyphInventoryWidget;
 class UC_GlyphPresetWidget;
+class UC_RunResultWidget;
+class UC_StartScreenWidget;
 class UC_TestRangeWidget;
 
 enum class EGlyphType : uint8;
+enum class EGamePhase : uint8;
 
 UCLASS( ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class GLYPH_API UC_UIComponent : public UActorComponent
@@ -28,6 +31,8 @@ public:
 	UC_UIComponent();
 
 	virtual void BeginPlay()override;
+
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason)override;
 
 	bool GetWidgetState();
 
@@ -64,6 +69,22 @@ public:
 	//D2-4：初始池选择完成后关闭界面
 	UFUNCTION()
 	void HandleInitialPoolResolved();
+
+	//流程控制：阶段变化驱动开始界面 / 初始池 / 结算界面 / HUD 显隐
+	UFUNCTION()
+	void HandleFlowChanged(EGamePhase NewPhase, int32 NewLayer);
+
+	//流程控制：开始界面按钮（0 进入循环 / 1 残响图鉴 / 2 退出游戏）
+	UFUNCTION()
+	void HandleStartScreenAction(int32 ActionIndex);
+
+	void ShowStartScreen();
+
+	void HideStartScreen();
+
+	void ShowRunResult(bool bVictory);
+
+	void HideRunResult();
 
 	//D2-4：图鉴（Glyph.Codex 调试命令入口）
 	UFUNCTION(BlueprintCallable, Category = "C|UI")
@@ -108,6 +129,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_GlyphCodexWidget> CodexWidgetClass;
 
+	//流程控制：开始界面；默认纯 C++ 控件树
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	TSubclassOf<UC_StartScreenWidget> StartScreenWidgetClass;
+
+	//流程控制：死亡/通关结算界面；默认纯 C++ 控件树
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	TSubclassOf<UC_RunResultWidget> RunResultWidgetClass;
+
 	//D2-5：预设面板；随库存菜单显示
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_GlyphPresetWidget> PresetWidgetClass;
@@ -135,6 +164,13 @@ private:
 	UPROPERTY()
 	TObjectPtr<UC_GlyphCodexWidget> CodexWidget;
 
+	//流程控制：开始界面与结算界面
+	UPROPERTY()
+	TObjectPtr<UC_StartScreenWidget> StartScreenWidget;
+
+	UPROPERTY()
+	TObjectPtr<UC_RunResultWidget> RunResultWidget;
+
 	UPROPERTY()
 	TObjectPtr<UC_GlyphPresetWidget> PresetWidget;
 
@@ -159,12 +195,24 @@ private:
 
 	bool bPausedByCodex = false;
 
+	bool bPausedByStartScreen = false;
+
+	bool bPausedByRunResult = false;
+
 	FTimerHandle InitialPoolTimer;
+
+	FTimerHandle StartScreenTimer;
 
 	void TryShowInitialPoolDialog();
 
 	void ShowInitialPoolDialog();
 
-	//恢复暂停/鼠标/输入；库存界面仍打开时保持 GameAndUI
+	//流程控制：开始界面/结算界面显示时折叠 HUD
+	void UpdateHUDVisibility();
+
+	//流程控制：是否有任何模态界面打开（开始界面/结算/图鉴/初始池/获取弹窗/顿悟）
+	bool IsAnyModalOpen() const;
+
+	//恢复暂停/鼠标/输入；模态界面或库存界面仍打开时保持 GameAndUI
 	void RestoreGameplayInput();
 };

@@ -88,6 +88,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> HealthValueText;
 
+	//移速/体力：体力条（Shift 冲刺消耗）
+	UPROPERTY(Transient)
+	TObjectPtr<UProgressBar> StaminaBar;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> StaminaValueText;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UProgressBar> AttackCooldownBar;
 
@@ -156,11 +163,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTextBlock> NoticeText;
 
-	FTimerHandle NoticeTimerHandle;
-
-	//D1-7：死亡遮罩
+	//流程控制：装配刻印倒计时提示（Equip 阶段）
 	UPROPERTY(Transient)
-	TObjectPtr<UBorder> DeathOverlay;
+	TObjectPtr<UTextBlock> EquipText;
+
+	//流程控制：Boss 生成倒计时提示（BossWave 延迟生成期间）
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> BossSpawnText;
+
+	FTimerHandle NoticeTimerHandle;
 
 	FTimerHandle RefreshTimerHandle;
 

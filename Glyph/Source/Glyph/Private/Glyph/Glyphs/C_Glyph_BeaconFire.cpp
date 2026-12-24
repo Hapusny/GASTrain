@@ -56,7 +56,7 @@ UC_Glyph_BeaconFire::UC_Glyph_BeaconFire()
 		Ctx.Cooldown = Cooldown;
 		Ctx.DamageAttribute = EGlyphAttribute::Fire;
 		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.MoveFactor = 300.f;                              //后跃 3m
+		Ctx.MoveFactor = 400.f;                              //后跃 4m
 		Ctx.EffectTime = 0.4f;
 		FGlyphSpawnActorContext Spawn;
 		Spawn.Damage = BulletDamage;                         //5 / 4 / 4
@@ -70,30 +70,30 @@ UC_Glyph_BeaconFire::UC_Glyph_BeaconFire()
 
 	LevelConfigurations.SetNum(3);
 
-	//L1：手枪 8（0.5s）；机枪 2s（每 0.25s 一发 ×8，cd 10）；后跃 3m + 2 发（单发 5，cd 6）
+	//L1：手枪 8（0.5s）；机枪 2s（每 0.25s 一发 ×8，cd 10）；后跃 4m + 2 发（单发 5，cd 5）
 	LevelConfigurations[0].Attack = MakeAttack(8.f);
 	LevelConfigurations[0].Skill = MakeMachineGun(10.f);
-	LevelConfigurations[0].Move = MakeLeap(6.f, 5.f);
+	LevelConfigurations[0].Move = MakeLeap(5.f, 5.f);
 	LevelConfigurations[0].AttackTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(2.f, { MakeTimelineEvent(0.1f, TEXT("Shot"), 0.25f, 8) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.4f, {
 		MakeTimelineEvent(0.05f, TEXT("Leap")),
 		MakeTimelineEvent(0.1f, TEXT("Fire")) });
 
-	//L2：手枪 8（0.4s）；机枪 2s（每 0.2s 一发 ×10，cd 12）；后跃 3m + 3 发（单发 4，cd 6）
+	//L2：手枪 8（0.4s）；机枪 2s（每 0.2s 一发 ×10，cd 12）；后跃 4m + 3 发（单发 4，cd 5）
 	LevelConfigurations[1].Attack = MakeAttack(8.f);
 	LevelConfigurations[1].Skill = MakeMachineGun(12.f);
-	LevelConfigurations[1].Move = MakeLeap(6.f, 4.f);
+	LevelConfigurations[1].Move = MakeLeap(5.f, 4.f);
 	LevelConfigurations[1].AttackTimeline = MakeTimeline(0.4f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(2.f, { MakeTimelineEvent(0.1f, TEXT("Shot"), 0.2f, 10) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.4f, {
 		MakeTimelineEvent(0.05f, TEXT("Leap")),
 		MakeTimelineEvent(0.1f, TEXT("Fire")) });
 
-	//L3：双枪左右各 1 发（各 4，0.4s）；机枪 2s（每 0.5s 扇形 3 发 ×4 次，cd 14）；后跃 3m + 4 发（单发 4，cd 8）
+	//L3：双枪左右各 1 发（各 4，0.4s）；机枪 2s（每 0.5s 扇形 3 发 ×4 次，cd 14）；后跃 4m + 4 发（单发 4，cd 6）
 	LevelConfigurations[2].Attack = MakeAttack(4.f);
 	LevelConfigurations[2].Skill = MakeMachineGun(14.f);
-	LevelConfigurations[2].Move = MakeLeap(8.f, 4.f);
+	LevelConfigurations[2].Move = MakeLeap(6.f, 4.f);
 	LevelConfigurations[2].AttackTimeline = MakeTimeline(0.4f, { MakeTimelineEvent(0.1f, TEXT("Fire")) });
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(2.f, { MakeTimelineEvent(0.1f, TEXT("Shot"), 0.5f, 4) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.4f, {

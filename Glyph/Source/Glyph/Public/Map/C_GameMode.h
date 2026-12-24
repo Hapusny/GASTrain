@@ -24,7 +24,7 @@ class UGlyphSaveGame;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FEpiphanyRequested, bool, bLayerEnd);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FEpiphanyEnded);
 
-//D2-4：初始池选择完成（所选 + 随机 3 枚已入库）
+//D2-4：初始池选择完成（所选刻印已入库；2026-12-24 起不再随机附带 3 枚）
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FInitialPoolResolved);
 
 //D2-4：初始池配置项；UnlockResonance=0 表示默认可用，>0 为总残响解锁阈值
@@ -80,6 +80,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	void StartFlow();
 
+	//流程控制：开始界面「进入循环」；StartScreen（或 None）→ StartFlow
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	bool EnterLoop();
+
+	//流程控制：装配刻印倒计时剩余秒数（仅 Equip 阶段有效）
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	float GetEquipRemainingSeconds() const;
+
+	//流程控制：装配窗口配置时长（秒）
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	float GetInitialEquipDuration() const { return InitialEquipDuration; }
+
+	//流程控制：BossWave 内延迟生成 Boss 的倒计时
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	bool IsBossSpawnPending() const { return bBossSpawnPending; }
+
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	float GetBossSpawnRemainingSeconds() const;
+
+	//流程控制：死亡/通关结算数据（进入 PlayerDeath / Victory 时生成）
+	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
+	FRunResultSummary GetRunSummary() const { return RunSummary; }
+
 	//D1-2：仅 BossTransition 可跳过
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	bool SkipTransition();
@@ -109,15 +132,26 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	void HandlePlayerDeath();
 
-	//D1-7：死亡界面确认后重载当前关卡，整局状态全量重置
+	//D1-7：死亡/通关结算后重载当前关卡并直接进入循环（?StartLoop=1），整局状态全量重置
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
 	void RequestRestart();
+
+	//流程控制：死亡/通关结算后重载当前关卡回到开始界面（StartScreen）
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	bool ReturnToStartScreen();
 
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
 	EGamePhase GetCurrentPhase() const { return CurrentPhase; }
 
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
 	int32 GetCurrentLayer() const { return CurrentLayer; }
+
+	//关卡配置：当前生效的 5 层配置（只读；调试/验证/调平衡用）
+	const TArray<FLayerConfig>& GetLayerConfigs() const { return LayerConfigs; }
+
+	//调试/验收：直接切换当前层（1~层数；同步 GameState）
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
+	bool SetCurrentLayer(int32 NewLayer);
 
 	//D1-6：HUD 查询层数与波次/ Boss 运行时数据
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Flow")
@@ -176,6 +210,10 @@ public:
 	//D2-4：死亡/胜利/退出时调用；不每帧写盘
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
 	void SaveMetaProgress();
+
+	//流程控制：清空元存档（残响/初始池解锁/提示标记），并立即写盘、刷新初始池解锁状态
+	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
+	void ClearMetaProgress();
 
 	//D2-4：调试/验收用；解锁全部带阈值的初始池选项，返回新增数量
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
@@ -276,11 +314,28 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	bool bAutoStartFlow = true;
 
+	//流程控制：启动时先进入开始界面（StartScreen）；带 ?StartLoop=1 或关闭时按 bAutoStartFlow 直接开局
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	bool bEnableStartScreen = true;
+
+	//关卡配置接管：BeginPlay 时用 C++ 平衡表覆盖 BP 里保存的 LayerConfigs / InitialPoolEntries / GlyphWeightPool / BossClass；
+	//设 false 可回到 BP 手调（默认 true：C++ 表为唯一配置来源）
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	bool bUseCppLayerConfig = true;
+
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
 	float LayerStartDelay = 1.f;
 
+	//流程控制：选择初始刻印后的装配窗口（秒）；打开刻印库面板时暂停计时
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
+	float InitialEquipDuration = 5.f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
 	float BossTransitionDuration = 0.5f;
+
+	//流程控制：进入 BossWave 后延迟多少秒才生成 Boss（视角转场后留出的喘息时间）
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
+	float BossSpawnDelay = 3.f;
 
 	//D1-2：占位顿悟停留时间；<=0 时等待 CompleteEpiphany（D2）
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow|Timing")
@@ -315,8 +370,9 @@ protected:
 	float PheromonePerKill = 1.f;
 
 	//D2-2：小怪掉落概率与词条表；构造默认加载 DT_Affix
+	//平衡配置：默认 0.4（20% -> 40%），BeginPlay 时由 ApplyCppDefaultConfig 应用
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Drop")
-	float MobGlyphDropChance = 0.2f;
+	float MobGlyphDropChance = 0.4f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Drop")
 	TObjectPtr<UDataTable> AffixTable;
@@ -387,6 +443,45 @@ private:
 	//D2-4：元进度与初始池状态
 	UPROPERTY()
 	TObjectPtr<UGlyphSaveGame> MetaSave;
+
+	//流程控制：初始池确认事件（第 1 层 LayerStart 等待初始池 → 进入 Equip）
+	UFUNCTION()
+	void HandleInitialPoolResolved();
+
+	UFUNCTION()
+	void TickEquip();
+
+	//流程控制：本轮快照与结算
+	void CaptureRunBaseline();
+
+	void BuildRunSummary(bool bVictory);
+
+	//关卡配置接管：应用 C++ 默认配置（5 层平衡表 + 初始池 + 刻印权重池 + BossClass）
+	void ApplyCppDefaultConfig();
+
+	//残响规则：游戏结束时把库存里的所有刻印转换为残响（融合刻印按主源 + 副源各 +1）
+	void ConvertInventoryGlyphsToResonance();
+
+	//每局只转换一次
+	bool bRunResonanceConverted = false;
+
+	//装配窗口暂停判定：玩家打开了刻印库面板（库存/预设/详情）
+	bool IsInventoryMenuOpen() const;
+
+	FRunResultSummary RunSummary;
+
+	TMap<FName, int32> RunBaselineResonance;
+
+	TArray<FName> RunBaselineUnlockedPool;
+
+	float EquipRemaining = 0.f;
+
+	float EquipLastTickTime = 0.f;
+
+	bool bBossSpawnPending = false;
+
+	//ForcePhase(BossWave) 调试用：跳过本次 Boss 生成延迟
+	bool bSkipBossSpawnDelayOnce = false;
 
 	UPROPERTY()
 	TArray<FGlyphInitialPoolOption> ResolvedInitialPoolOptions;

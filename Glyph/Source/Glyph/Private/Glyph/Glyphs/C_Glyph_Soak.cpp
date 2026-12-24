@@ -58,7 +58,7 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 	//L1
 	LevelConfigurations[0].Attack = MakeLaser();
 	LevelConfigurations[0].Skill = MakeHeal(10.f);
-	LevelConfigurations[0].Move = MakeCleanse(10.f, 2.f);
+	LevelConfigurations[0].Move = MakeCleanse(8.f, 3.f);
 	LevelConfigurations[0].AttackTimeline = LaserTimeline;
 	LevelConfigurations[0].SkillTimeline = MakeTimeline(3.f, { MakeTimelineEvent(1.f, TEXT("Heal"), 1.f, 3) });
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Cleanse")) });
@@ -66,7 +66,7 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 	//L2
 	LevelConfigurations[1].Attack = MakeLaser();
 	LevelConfigurations[1].Skill = MakeHeal(12.f);
-	LevelConfigurations[1].Move = MakeCleanse(12.f, 2.5f);
+	LevelConfigurations[1].Move = MakeCleanse(9.f, 3.5f);
 	LevelConfigurations[1].AttackTimeline = LaserTimeline;
 	LevelConfigurations[1].SkillTimeline = MakeTimeline(3.f, { MakeTimelineEvent(1.f, TEXT("Heal"), 1.f, 3) });
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Cleanse")) });
@@ -74,7 +74,7 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 	//L3
 	LevelConfigurations[2].Attack = MakeLaser();
 	LevelConfigurations[2].Skill = MakeHeal(15.f);
-	LevelConfigurations[2].Move = MakeCleanse(15.f, 3.f);
+	LevelConfigurations[2].Move = MakeCleanse(10.f, 4.f);
 	LevelConfigurations[2].AttackTimeline = LaserTimeline;
 	LevelConfigurations[2].SkillTimeline = MakeTimeline(3.f, { MakeTimelineEvent(1.f, TEXT("Heal"), 1.f, 3) });
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(0.5f, { MakeTimelineEvent(0.05f, TEXT("Cleanse")) });

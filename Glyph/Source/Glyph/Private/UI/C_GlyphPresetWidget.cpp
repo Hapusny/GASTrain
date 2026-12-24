@@ -177,7 +177,8 @@ void UC_GlyphPresetWidget::Refresh()
 	const bool bPaused = UGameplayStatics::IsGamePaused(this);
 	const AC_GameMode* GameMode = Cast<AC_GameMode>(UGameplayStatics::GetGameMode(this));
 	const bool bNonCombatPhase = IsValid(GameMode)
-		&& (GameMode->GetCurrentPhase() == EGamePhase::PlayerDeath
+		&& (GameMode->GetCurrentPhase() == EGamePhase::StartScreen
+			|| GameMode->GetCurrentPhase() == EGamePhase::PlayerDeath
 			|| GameMode->GetCurrentPhase() == EGamePhase::Victory);
 	const bool bBlocked = bPaused || bNonCombatPhase;
 

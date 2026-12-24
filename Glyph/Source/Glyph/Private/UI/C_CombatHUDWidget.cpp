@@ -38,6 +38,7 @@ namespace
 	}
 
 	const FLinearColor HealthFillColor(0.15f, 0.75f, 0.25f);
+	const FLinearColor StaminaFillColor(0.95f, 0.70f, 0.20f);
 	const FLinearColor CooldownFillColor(0.25f, 0.6f, 0.95f);
 	const FLinearColor FireColor(1.f, 0.25f, 0.1f);
 	const FLinearColor WaterColor(0.1f, 0.45f, 1.f);
@@ -182,6 +183,8 @@ void UC_CombatHUDWidget::BuildWidgetTree()
 	Panel->SetContent(Column);
 
 	HealthBar = AddBarRow(Column, TEXT("HP"), FLinearColor::White, HealthFillColor, 220.f, HealthValueText);
+	//移速/体力：STA 体力条（Shift 冲刺消耗，停顿后回复）
+	StaminaBar = AddBarRow(Column, TEXT("STA"), FLinearColor::White, StaminaFillColor, 220.f, StaminaValueText);
 	AttackCooldownBar = AddBarRow(Column, TEXT("ATK"), FLinearColor::White, CooldownFillColor, 160.f, AttackCooldownText);
 	SkillCooldownBar = AddBarRow(Column, TEXT("SKL"), FLinearColor::White, CooldownFillColor, 160.f, SkillCooldownText);
 	MoveCooldownBar = AddBarRow(Column, TEXT("MOV"), FLinearColor::White, CooldownFillColor, 160.f, MoveCooldownText);
@@ -226,38 +229,25 @@ void UC_CombatHUDWidget::BuildWidgetTree()
 	SkipSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 	SkipSlot->SetHorizontalAlignment(HAlign_Left);
 
+	//流程控制：装配刻印倒计时（Equip 阶段）与 Boss 生成倒计时（BossWave 延迟期间）
+	EquipText = CreateLabel(TEXT(""), 12, SkipColor, true);
+	EquipText->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* EquipSlot = Column->AddChildToVerticalBox(EquipText);
+	EquipSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	EquipSlot->SetHorizontalAlignment(HAlign_Left);
+
+	BossSpawnText = CreateLabel(TEXT(""), 12, FLinearColor(1.f, 0.5f, 0.35f), true);
+	BossSpawnText->SetVisibility(ESlateVisibility::Collapsed);
+	UVerticalBoxSlot* BossSpawnSlot = Column->AddChildToVerticalBox(BossSpawnText);
+	BossSpawnSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+	BossSpawnSlot->SetHorizontalAlignment(HAlign_Left);
+
 	//D2-2：获得刻印/残响提示行
 	NoticeText = CreateLabel(TEXT(""), 12, FLinearColor(0.6f, 1.f, 0.6f), true);
 	NoticeText->SetVisibility(ESlateVisibility::Collapsed);
 	UVerticalBoxSlot* NoticeSlot = Column->AddChildToVerticalBox(NoticeText);
 	NoticeSlot->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
 	NoticeSlot->SetHorizontalAlignment(HAlign_Left);
-
-	//D1-7：居中死亡遮罩
-	DeathOverlay = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CombatHUDDeathOverlay"));
-	DeathOverlay->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.75f));
-	DeathOverlay->SetPadding(FMargin(32.f, 20.f));
-
-	UVerticalBox* DeathBox = WidgetTree->ConstructWidget<UVerticalBox>();
-	UTextBlock* DeathTitle = CreateLabel(TEXT("YOU DIED"), 32, FLinearColor(0.9f, 0.1f, 0.1f), true);
-	DeathTitle->SetJustification(ETextJustify::Center);
-	UVerticalBoxSlot* DeathTitleSlot = DeathBox->AddChildToVerticalBox(DeathTitle);
-	DeathTitleSlot->SetHorizontalAlignment(HAlign_Center);
-
-	UTextBlock* DeathHint = CreateLabel(TEXT("Press Attack / Skill / Move to restart"), 14, FLinearColor::White, true);
-	DeathHint->SetJustification(ETextJustify::Center);
-	UVerticalBoxSlot* DeathHintSlot = DeathBox->AddChildToVerticalBox(DeathHint);
-	DeathHintSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
-	DeathHintSlot->SetHorizontalAlignment(HAlign_Center);
-
-	DeathOverlay->SetContent(DeathBox);
-	DeathOverlay->SetVisibility(ESlateVisibility::Collapsed);
-
-	UCanvasPanelSlot* DeathSlot = Root->AddChildToCanvas(DeathOverlay);
-	DeathSlot->SetAnchors(FAnchors(0.5f, 0.5f, 0.5f, 0.5f));
-	DeathSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-	DeathSlot->SetPosition(FVector2D::ZeroVector);
-	DeathSlot->SetAutoSize(true);
 }
 
 void UC_CombatHUDWidget::NativeConstruct()
@@ -377,11 +367,35 @@ void UC_CombatHUDWidget::RefreshFlow()
 			: ESlateVisibility::Collapsed);
 	}
 
-	if (IsValid(DeathOverlay))
+	//流程控制：装配刻印倒计时（打开刻印库时暂停计时）
+	if (IsValid(EquipText))
 	{
-		DeathOverlay->SetVisibility(Phase == EGamePhase::PlayerDeath
-			? ESlateVisibility::Visible
-			: ESlateVisibility::Collapsed);
+		if (Phase == EGamePhase::Equip && IsValid(GameMode))
+		{
+			EquipText->SetText(FText::FromString(FString::Printf(
+				TEXT("装配刻印：%.1fs · 按 Tab 打开刻印库装配（打开时暂停计时）"),
+				GameMode->GetEquipRemainingSeconds())));
+			EquipText->SetVisibility(ESlateVisibility::Visible);
+		}
+		else
+		{
+			EquipText->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+
+	//流程控制：Boss 生成倒计时（视角转场后 3s 才生成 Boss）
+	if (IsValid(BossSpawnText))
+	{
+		if (Phase == EGamePhase::BossWave && IsValid(GameMode) && GameMode->IsBossSpawnPending())
+		{
+			BossSpawnText->SetText(FText::FromString(FString::Printf(
+				TEXT("Boss 即将出现：%.1fs"), GameMode->GetBossSpawnRemainingSeconds())));
+			BossSpawnText->SetVisibility(ESlateVisibility::Visible);
+		}
+		else
+		{
+			BossSpawnText->SetVisibility(ESlateVisibility::Collapsed);
+		}
 	}
 }
 
@@ -399,6 +413,18 @@ void UC_CombatHUDWidget::RefreshHealthAndCooldowns()
 	if (IsValid(HealthValueText))
 	{
 		HealthValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f/%.0f"), Health, MaxHealth)));
+	}
+
+	//移速/体力：STA 体力条
+	const float Stamina = IsValid(Character) ? Character->GetStamina() : 0.f;
+	const float MaxStamina = IsValid(Character) ? Character->GetMaxStamina() : 0.f;
+	if (IsValid(StaminaBar))
+	{
+		StaminaBar->SetPercent(MaxStamina > 0.f ? FMath::Clamp(Stamina / MaxStamina, 0.f, 1.f) : 0.f);
+	}
+	if (IsValid(StaminaValueText))
+	{
+		StaminaValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f/%.0f"), Stamina, MaxStamina)));
 	}
 
 	UAbilitySystemComponent* ASC = IsValid(Character) ? Character->GetAbilitySystemComponent() : nullptr;

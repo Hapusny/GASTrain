@@ -162,6 +162,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|BasicAttack")
 	float BasicAttackRecover = 0.25f;
 
+	//移速重排：Boss 移速按体型（小 600 / 中 560 / 大 530 / 巨 500）；大/巨更慢但攻击范围倍率更高
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|BossScale")
+	TArray<float> BossMoveSpeeds = { 600.f, 560.f, 530.f, 500.f };
+
 	//Boss 化刻印数值：按体型（小 / 中 / 大 / 巨）的倍率——判定范围（CollisionSize / 生成物 Size、Range）、伤害、冷却
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|BossScale")
 	TArray<float> BossRangeScales = { 1.3f, 1.5f, 1.8f, 2.2f };
@@ -245,6 +249,7 @@ private:
 	void ResetProgressWindow();
 
 	float GetSizeScaleValue(const TArray<float>& Scales, float Default = 1.f) const;
+	float GetBossMoveSpeed() const;
 	float GetBossRangeScale() const;
 	float GetBossDamageScale() const;
 	float GetBossCooldownScale() const;

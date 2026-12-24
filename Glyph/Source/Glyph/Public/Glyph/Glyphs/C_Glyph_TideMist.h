@@ -76,7 +76,7 @@ public:
 	float FogTrailWidth = 150.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|TideMist")
-	float FogTrailDuration = 2.f;
+	float FogTrailDuration = 2.5f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|TideMist")
 	float FogTrailTickInterval = 0.25f;

@@ -13,17 +13,21 @@
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/TargetPoint.h"
+#include "Glyph/C_FusedGlyph.h"
 #include "Glyph/C_GlyphAffixData.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Map/C_GameState.h"
 #include "Map/C_GlyphSaveGame.h"
+#include "Map/C_LayerBalance.h"
 #include "GlyphLog.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "Kismet/GameplayStatics.h"
+#include "Player/C_PlayerCharacter.h"
 #include "TimerManager.h"
+#include "UI/C_UIComponent.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -115,11 +119,43 @@ AC_GameMode::AC_GameMode()
 	//D2-2：词条表固定路径加载；D4 如需可改为 BP 配置
 	static ConstructorHelpers::FObjectFinder<UDataTable> AffixTableFinder(TEXT("/Game/Game/Data/DT_Affix"));
 	if (AffixTableFinder.Succeeded())AffixTable = AffixTableFinder.Object;
+
+	//关卡配置接管：C++ 默认 5 层平衡表 / 12 枚权重池 / 初始池 / BossClass
+	ApplyCppDefaultConfig();
+}
+
+void AC_GameMode::ApplyCppDefaultConfig()
+{
+	LayerConfigs = GlyphBalance::BuildDefaultLayers();
+	GlyphWeightPool = GlyphBalance::BuildDefaultGlyphWeightPool();
+	InitialPoolEntries = GlyphBalance::BuildDefaultInitialPoolEntries();
+	BossClass = AC_GlyphMonsterCharacter::StaticClass();
+	//掉落概率由 C++ 平衡配置接管：起手只发 1 枚，掉落概率 20% -> 40%
+	MobGlyphDropChance = GlyphBalance::MobGlyphDropChance;
 }
 
 void AC_GameMode::BeginPlay()
 {
     Super::BeginPlay();
+
+	//关卡配置接管：BP 里保存的旧 LayerConfigs / InitialPoolEntries 会被 C++ 平衡表重新铺掉（bUseCppLayerConfig=false 时保留 BP 手调）
+	if (bUseCppLayerConfig)
+	{
+		ApplyCppDefaultConfig();
+	}
+
+	//打印当前生效的 5 层配置（验证/调平衡用）
+	for (int32 Index = 0; Index < LayerConfigs.Num(); ++Index)
+	{
+		const FLayerConfig& Config = LayerConfigs[Index];
+		UE_LOG(LogGlyph, Log, TEXT("LayerConfig[%d]: Mobs=%d MobHealth=%.2f BossHealth=%.2f Sizes=%.2f/%.2f/%.2f/%.2f Variant=%s Anomaly=%s LightOverride=%s FogOverride=%s"),
+			Index + 1, Config.MobCount, Config.MobHealthScale, Config.BossHealthScale,
+			Config.BossSizeWeights.Small, Config.BossSizeWeights.Medium, Config.BossSizeWeights.Large, Config.BossSizeWeights.Giant,
+			Config.bEnableVariantSlot ? TEXT("true") : TEXT("false"),
+			Config.AnomalyType.IsNone() ? TEXT("None") : *Config.AnomalyType.ToString(),
+			Config.bOverrideDirectionalLight ? TEXT("true") : TEXT("false"),
+			Config.bOverrideFog ? TEXT("true") : TEXT("false"));
+	}
 
 	//D2-2：随机流初始化；非 0 种子可复现，0 表示每次启动随机
 	if (RandomSeed != 0)RandomStream.Initialize(RandomSeed);
@@ -130,10 +166,20 @@ void AC_GameMode::BeginPlay()
 	LoadMetaProgress();
 	BuildInitialPoolOptions();
 
-    if (bAutoStartFlow)
-    {
-        StartFlow();
-    }
+	//流程控制：初始池确认后（第 1 层 LayerStart 等待中）进入 Equip 装配窗口
+	OnInitialPoolResolved.AddUniqueDynamic(this, &AC_GameMode::HandleInitialPoolResolved);
+
+	//流程控制：默认先停在开始界面；带 ?StartLoop=1（再来一局/调试）时直接开局
+	const bool bStartLoopRequested = UGameplayStatics::ParseOption(OptionsString, TEXT("StartLoop")).Equals(TEXT("1"), ESearchCase::IgnoreCase);
+	if (bEnableStartScreen && !bStartLoopRequested)
+	{
+		UE_LOG(LogGlyph, Log, TEXT("Start screen: entering StartScreen phase (StartLoop option absent)"));
+		SetPhase(EGamePhase::StartScreen);
+	}
+	else if (bAutoStartFlow || bStartLoopRequested)
+	{
+		StartFlow();
+	}
 }
 
 void AC_GameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -340,21 +386,32 @@ void AC_GameMode::BuildInitialPoolOptions()
 
 void AC_GameMode::RefreshInitialPoolUnlocks()
 {
-	const int32 TotalResonance = IsValid(MetaSave) ? MetaSave->GetTotalResonance() : 0;
-
+	//平衡规则：新刻印按「对应刻印自身残响」解锁（旧的总残响阈值规则废弃；不达标的旧解锁记录会回收）
 	for (FGlyphInitialPoolOption& Option : ResolvedInitialPoolOptions)
 	{
-		if (Option.UnlockResonance > 0 && IsValid(MetaSave)
-			&& TotalResonance >= Option.UnlockResonance
-			&& !MetaSave->UnlockedInitialPool.Contains(Option.GlyphID))
+		if (Option.UnlockResonance <= 0)
 		{
-			MetaSave->UnlockedInitialPool.Add(Option.GlyphID);
-			UE_LOG(LogGlyph, Log, TEXT("Initial pool unlocked: ID=%s Threshold=%d TotalResonance=%d"),
-				*Option.GlyphID.ToString(), Option.UnlockResonance, TotalResonance);
+			Option.bUnlocked = true;
+			continue;
 		}
 
-		Option.bUnlocked = Option.UnlockResonance <= 0
-			|| (IsValid(MetaSave) && MetaSave->IsUnlockedForInitialPool(Option.GlyphID));
+		const int32 Resonance = IsValid(MetaSave) ? MetaSave->GetResonance(Option.GlyphID) : 0;
+		const bool bQualified = IsValid(MetaSave) && Resonance >= Option.UnlockResonance;
+
+		if (bQualified && !MetaSave->UnlockedInitialPool.Contains(Option.GlyphID))
+		{
+			MetaSave->UnlockedInitialPool.Add(Option.GlyphID);
+			UE_LOG(LogGlyph, Log, TEXT("Initial pool unlocked: ID=%s Resonance=%d/%d"),
+				*Option.GlyphID.ToString(), Resonance, Option.UnlockResonance);
+		}
+		else if (!bQualified && IsValid(MetaSave) && MetaSave->UnlockedInitialPool.Contains(Option.GlyphID))
+		{
+			MetaSave->UnlockedInitialPool.Remove(Option.GlyphID);
+			UE_LOG(LogGlyph, Log, TEXT("Initial pool relocked: ID=%s Resonance=%d/%d (old unlock record removed)"),
+				*Option.GlyphID.ToString(), Resonance, Option.UnlockResonance);
+		}
+
+		Option.bUnlocked = bQualified;
 	}
 }
 
@@ -389,8 +446,9 @@ bool AC_GameMode::IsInitialPoolUnlocked(FName GlyphID) const
 	if (!Option)return false;
 
 	if (Option->UnlockResonance <= 0)return true;
-	if (IsValid(MetaSave) && MetaSave->IsUnlockedForInitialPool(GlyphID))return true;
-	return GetTotalResonance() >= Option->UnlockResonance;
+
+	//平衡规则：新刻印按「对应刻印自身残响」解锁
+	return GetResonanceCount(GlyphID) >= Option->UnlockResonance;
 }
 
 TArray<FGlyphInitialPoolOption> AC_GameMode::GetInitialPoolOptions() const
@@ -549,31 +607,13 @@ void AC_GameMode::GrantInitialGlyphs(TSubclassOf<UC_GlyphBase> ChosenClass)
 	UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
 	if (!IsValid(Inventory))return;
 
+	//残响/掉落调整：起手只发所选 1 枚，不再附带随机 3 枚（其余刻印通过击杀小怪掉落获得）
 	int32 GrantedCount = 0;
 	if (IsValid(Inventory->AddGlyph(ChosenClass))) ++GrantedCount;
 
-	//随机 3 枚：同一权重池无放回抽取，排除已选刻印
-	TMap<TSubclassOf<UC_GlyphBase>, float> RandomPool = GlyphWeightPool;
-	RandomPool.Remove(ChosenClass);
-	for (int32 Index = 0; Index < 3; ++Index)
-	{
-		const TSubclassOf<UC_GlyphBase> RandomClass = DrawWeightedGlyph(RandomPool, RandomStream);
-		if (!IsValid(RandomClass.Get()))
-		{
-			UE_LOG(LogGlyph, Warning, TEXT("Initial pool random grant stopped at %d/3: pool exhausted"), Index);
-			break;
-		}
-
-		if (IsValid(Inventory->AddGlyph(RandomClass))) ++GrantedCount;
-		else
-		{
-			UE_LOG(LogGlyph, Warning, TEXT("Initial pool random grant failed: %s (duplicate or inventory full)"),
-				*GetNameSafe(RandomClass.Get()));
-		}
-	}
-
-	UE_LOG(LogGlyph, Log, TEXT("Initial pool granted: Count=%d Inventory=%d/%d"),
-		GrantedCount, Inventory->GetGlyphCount(), UC_GlyphInventoryComponent::MaxGlyphInventorySize);
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool granted: Chosen=%s Count=%d Inventory=%d/%d"),
+		*GetNameSafe(ChosenClass.Get()), GrantedCount, Inventory->GetGlyphCount(),
+		UC_GlyphInventoryComponent::MaxGlyphInventorySize);
 }
 
 void AC_GameMode::SaveMetaProgress()
@@ -584,30 +624,46 @@ void AC_GameMode::SaveMetaProgress()
 	MetaSave->SaveToSlot(MetaSaveSlotName);
 }
 
+void AC_GameMode::ClearMetaProgress()
+{
+	if (!IsValid(MetaSave))LoadMetaProgress();
+	if (!IsValid(MetaSave))return;
+
+	MetaSave->Resonance.Reset();
+	MetaSave->UnlockedInitialPool.Reset();
+	MetaSave->bHintsSeen = false;
+	RefreshInitialPoolUnlocks();
+	SaveMetaProgress();
+
+	UE_LOG(LogGlyph, Log, TEXT("Meta progress cleared: Resonance=0 Unlocked=0 HintsSeen=false Slot=%s"), *MetaSaveSlotName);
+}
+
 int32 AC_GameMode::UnlockAllInitialPoolOptions()
 {
 	if (!IsValid(MetaSave))LoadMetaProgress();
 	if (!IsValid(MetaSave))return 0;
 
+	//平衡规则：解锁 = 对应刻印自身残响达标；调试命令把未达标刻印的残响直接补到阈值
 	int32 NewlyUnlocked = 0;
 	for (const FGlyphInitialPoolOption& Option : ResolvedInitialPoolOptions)
 	{
 		if (Option.UnlockResonance <= 0)continue;
-		if (MetaSave->UnlockedInitialPool.Contains(Option.GlyphID))continue;
+		const int32 Current = MetaSave->GetResonance(Option.GlyphID);
+		if (Current >= Option.UnlockResonance)continue;
 
-		MetaSave->UnlockedInitialPool.Add(Option.GlyphID);
+		MetaSave->Resonance.FindOrAdd(Option.GlyphID) = Option.UnlockResonance;
 		++NewlyUnlocked;
 	}
 
 	RefreshInitialPoolUnlocks();
-	UE_LOG(LogGlyph, Log, TEXT("Initial pool unlock all: NewlyUnlocked=%d TotalUnlocked=%d"),
-		NewlyUnlocked, MetaSave->UnlockedInitialPool.Num());
+	UE_LOG(LogGlyph, Log, TEXT("Initial pool unlock all: NewlyUnlocked=%d TotalUnlocked=%d TotalResonance=%d"),
+		NewlyUnlocked, MetaSave->UnlockedInitialPool.Num(), MetaSave->GetTotalResonance());
 	return NewlyUnlocked;
 }
 
 void AC_GameMode::StartFlow()
 {
-    if (CurrentPhase != EGamePhase::None)
+    if (CurrentPhase != EGamePhase::None && CurrentPhase != EGamePhase::StartScreen)
     {
         UE_LOG(LogGlyph, Warning, TEXT("StartFlow ignored: flow already running (Phase=%s, Layer=%d)"),
             *GetPhaseName(CurrentPhase), CurrentLayer);
@@ -615,8 +671,195 @@ void AC_GameMode::StartFlow()
     }
 
     CurrentLayer = 1;
+    //流程控制：本轮开始前对元存档做快照，结算时用于计算“本轮残响收获/新解锁”
+    CaptureRunBaseline();
     CacheSpawnPoints();
     SetPhase(EGamePhase::LayerStart);
+}
+
+bool AC_GameMode::EnterLoop()
+{
+    if (CurrentPhase != EGamePhase::StartScreen && CurrentPhase != EGamePhase::None)
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("EnterLoop rejected: flow already running (Phase=%s, Layer=%d)"),
+            *GetPhaseName(CurrentPhase), CurrentLayer);
+        return false;
+    }
+
+    UE_LOG(LogGlyph, Log, TEXT("EnterLoop: %s -> StartFlow"), *GetPhaseName(CurrentPhase));
+    StartFlow();
+    return true;
+}
+
+float AC_GameMode::GetEquipRemainingSeconds() const
+{
+    return CurrentPhase == EGamePhase::Equip ? FMath::Max(0.f, EquipRemaining) : 0.f;
+}
+
+float AC_GameMode::GetBossSpawnRemainingSeconds() const
+{
+    if (CurrentPhase != EGamePhase::BossWave || !bBossSpawnPending)return 0.f;
+
+    UWorld* World = GetWorld();
+    if (!IsValid(World))return 0.f;
+
+    const float Remaining = World->GetTimerManager().GetTimerRemaining(PhaseTimer);
+    return Remaining > 0.f ? Remaining : 0.f;
+}
+
+void AC_GameMode::HandleInitialPoolResolved()
+{
+    //第 1 层 LayerStart 等待初始刻印选择：确认后进入 5s 装配窗口
+    if (CurrentPhase == EGamePhase::LayerStart && CurrentLayer == 1)
+    {
+        UE_LOG(LogGlyph, Log, TEXT("Initial pool resolved: entering Equip (%.2fs)"), InitialEquipDuration);
+        SetPhase(EGamePhase::Equip);
+    }
+}
+
+void AC_GameMode::TickEquip()
+{
+    UWorld* World = GetWorld();
+    if (!IsValid(World))return;
+
+    //用世界时间差累计；暂停或打开刻印库面板时不扣时间（EquipLastTickTime 在进入 Equip 时初始化）
+    const float Now = World->GetTimeSeconds();
+    const float Delta = FMath::Max(0.f, Now - EquipLastTickTime);
+    EquipLastTickTime = Now;
+    if (Delta <= 0.f)return;
+
+    if (UGameplayStatics::IsGamePaused(this))return;
+    if (IsInventoryMenuOpen())return;
+
+    EquipRemaining = FMath::Max(0.f, EquipRemaining - Delta);
+    if (EquipRemaining <= 0.f)
+    {
+        UE_LOG(LogGlyph, Log, TEXT("Equip finished: starting MobWave (Layer=%d)"), CurrentLayer);
+        SetPhase(EGamePhase::MobWave);
+    }
+}
+
+bool AC_GameMode::IsInventoryMenuOpen() const
+{
+    const UWorld* World = GetWorld();
+    if (!IsValid(World))return false;
+
+    AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(World, 0));
+    UC_UIComponent* UIComponent = IsValid(PlayerCharacter) ? PlayerCharacter->UIComponent.Get() : nullptr;
+    return IsValid(UIComponent) && UIComponent->GetWidgetState();
+}
+
+void AC_GameMode::CaptureRunBaseline()
+{
+    RunSummary = FRunResultSummary();
+    RunBaselineResonance.Reset();
+    RunBaselineUnlockedPool.Reset();
+    bRunResonanceConverted = false;
+
+    if (IsValid(MetaSave))
+    {
+        RunBaselineResonance = MetaSave->Resonance;
+        RunBaselineUnlockedPool = MetaSave->UnlockedInitialPool;
+    }
+}
+
+void AC_GameMode::ConvertInventoryGlyphsToResonance()
+{
+    //残响规则：游戏结束时库存里的所有刻印转换为残响
+    //普通刻印 1 枚 = +1；融合刻印 = 主源 + 副源各 +1（两枚源刻印仍是构成它的刻印）
+    UC_GlyphInventoryComponent* Inventory = GetPlayerGlyphInventory();
+    if (!IsValid(Inventory) || Inventory->GetGlyphCount() <= 0)
+    {
+        UE_LOG(LogGlyph, Log, TEXT("Run end: inventory has no glyphs to convert to resonance"));
+        return;
+    }
+
+    TMap<FName, int32> Converted;
+    for (int32 Index = 0; Index < Inventory->GetGlyphCount(); ++Index)
+    {
+        const UC_GlyphBase* Glyph = Inventory->GetGlyph(Index);
+        if (!IsValid(Glyph))continue;
+
+        if (const UC_FusedGlyph* Fused = Cast<UC_FusedGlyph>(Glyph))
+        {
+            if (IsValid(Fused->GetMainGlyph()))Converted.FindOrAdd(Fused->GetMainGlyph()->GetGlyphID())++;
+            if (IsValid(Fused->GetSecondaryGlyph()))Converted.FindOrAdd(Fused->GetSecondaryGlyph()->GetGlyphID())++;
+        }
+        else
+        {
+            Converted.FindOrAdd(Glyph->GetGlyphID())++;
+        }
+    }
+
+    TArray<FName> OrderedIDs;
+    Converted.GetKeys(OrderedIDs);
+    Algo::SortBy(OrderedIDs, [](const FName& ID) { return ID.ToString(); });
+
+    FString ConvertLog;
+    int32 TotalConverted = 0;
+    for (const FName& GlyphID : OrderedIDs)
+    {
+        const int32 Count = Converted.FindRef(GlyphID);
+        if (GlyphID.IsNone() || Count <= 0)continue;
+
+        TotalConverted += Count;
+        const FString Entry = FString::Printf(TEXT("%s x%d"), *GlyphID.ToString(), Count);
+        ConvertLog += ConvertLog.IsEmpty() ? Entry : TEXT(", ") + Entry;
+        AddResonance(GlyphID, Count);
+    }
+
+    UE_LOG(LogGlyph, Log, TEXT("Run end: converted %d inventory glyphs to resonance: [%s]"), TotalConverted, *ConvertLog);
+}
+
+bool AC_GameMode::SetCurrentLayer(int32 NewLayer)
+{
+    if (NewLayer < 1 || NewLayer > GetLayerCount())
+    {
+        UE_LOG(LogGlyph, Warning, TEXT("SetCurrentLayer rejected: %d (valid 1..%d)"), NewLayer, GetLayerCount());
+        return false;
+    }
+
+    CurrentLayer = NewLayer;
+    SyncGameState();
+    UE_LOG(LogGlyph, Log, TEXT("CurrentLayer set: %d/%d (Phase=%s)"), CurrentLayer, GetLayerCount(), *GetPhaseName(CurrentPhase));
+    return true;
+}
+
+void AC_GameMode::BuildRunSummary(bool bVictory)
+{
+    RunSummary = FRunResultSummary();
+    RunSummary.bVictory = bVictory;
+    RunSummary.LayerReached = CurrentLayer;
+    RunSummary.LayerCount = GetLayerCount();
+
+    if (!IsValid(MetaSave))return;
+
+    for (const TPair<FName, int32>& Pair : MetaSave->Resonance)
+    {
+        const int32 Baseline = RunBaselineResonance.FindRef(Pair.Key);
+        const int32 Gain = Pair.Value - Baseline;
+        if (Gain <= 0)continue;
+
+        FRunResonanceGain& Entry = RunSummary.ResonanceGains.AddDefaulted_GetRef();
+        Entry.GlyphID = Pair.Key;
+        Entry.Amount = Gain;
+        RunSummary.TotalResonanceGained += Gain;
+    }
+
+    Algo::SortBy(RunSummary.ResonanceGains, [](const FRunResonanceGain& Gain)
+    {
+        return Gain.GlyphID.ToString();
+    });
+
+    for (const FName& UnlockedID : MetaSave->UnlockedInitialPool)
+    {
+        if (!RunBaselineUnlockedPool.Contains(UnlockedID))
+        {
+            RunSummary.NewlyUnlockedPoolIDs.Add(UnlockedID);
+        }
+    }
+
+    RunSummary.TotalResonanceAfter = MetaSave->GetTotalResonance();
 }
 
 void AC_GameMode::CacheSpawnPoints()
@@ -706,7 +949,10 @@ void AC_GameMode::ForcePhase(EGamePhase NewPhase)
         ResetWaveTracking();
     }
 
+    //流程控制：调试直接跳 BossWave 时立即生成 Boss，不等 BossSpawnDelay
+    bSkipBossSpawnDelayOnce = (NewPhase == EGamePhase::BossWave);
     SetPhase(NewPhase);
+    bSkipBossSpawnDelayOnce = false;
 }
 
 void AC_GameMode::CompleteEpiphany()
@@ -786,9 +1032,9 @@ void AC_GameMode::HandlePlayerDeath()
 
 void AC_GameMode::RequestRestart()
 {
-	if (CurrentPhase != EGamePhase::PlayerDeath)
+	if (CurrentPhase != EGamePhase::PlayerDeath && CurrentPhase != EGamePhase::Victory)
 	{
-		UE_LOG(LogGlyph, Warning, TEXT("Restart rejected: Phase=%s (only PlayerDeath can restart)"),
+		UE_LOG(LogGlyph, Warning, TEXT("Restart rejected: Phase=%s (only PlayerDeath/Victory can restart)"),
 			*GetPhaseName(CurrentPhase));
 		return;
 	}
@@ -804,8 +1050,37 @@ void AC_GameMode::RequestRestart()
 		return;
 	}
 
-	UE_LOG(LogGlyph, Log, TEXT("Restarting after player death: Level=%s"), *LevelName);
+	//流程控制：结算界面处于暂停状态，重载前先解除；带 StartLoop=1 直接进入循环（跳过开始界面）
+	UGameplayStatics::SetGamePaused(this, false);
+	UE_LOG(LogGlyph, Log, TEXT("Restarting run: Level=%s (StartLoop=1)"), *LevelName);
+	UGameplayStatics::OpenLevel(this, FName(*LevelName), true, TEXT("StartLoop=1"));
+}
+
+bool AC_GameMode::ReturnToStartScreen()
+{
+	if (CurrentPhase != EGamePhase::PlayerDeath && CurrentPhase != EGamePhase::Victory)
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("ReturnToStartScreen rejected: Phase=%s (only PlayerDeath/Victory)"),
+			*GetPhaseName(CurrentPhase));
+		return false;
+	}
+
+	if (bRestartRequested)return false;
+	bRestartRequested = true;
+
+	const FString LevelName = UGameplayStatics::GetCurrentLevelName(this, true);
+	if (LevelName.IsEmpty())
+	{
+		UE_LOG(LogGlyph, Error, TEXT("ReturnToStartScreen failed: current level name is empty"));
+		bRestartRequested = false;
+		return false;
+	}
+
+	//流程控制：重载当前关卡（不带 StartLoop）→ 新 GameMode 进入 StartScreen 开始界面
+	UGameplayStatics::SetGamePaused(this, false);
+	UE_LOG(LogGlyph, Log, TEXT("Returning to start screen: Level=%s"), *LevelName);
 	UGameplayStatics::OpenLevel(this, FName(*LevelName));
+	return true;
 }
 
 void AC_GameMode::SetForcedBossSize(EBossSize Size)
@@ -831,6 +1106,20 @@ void AC_GameMode::SetPhase(EGamePhase NewPhase)
     const EGamePhase OldPhase = CurrentPhase;
     CurrentPhase = NewPhase;
     ClearPhaseTimer();
+    bBossSpawnPending = false;
+
+    //流程控制：进入结算阶段前先生成本轮汇总，保证 UI 在 OnFlowChanged 广播时已能读到
+    if (NewPhase == EGamePhase::PlayerDeath || NewPhase == EGamePhase::Victory)
+    {
+        //残响规则：游戏结束时先把库存里的所有刻印转换为残响（每局一次），再结算「残响收获」
+        if (!bRunResonanceConverted)
+        {
+            bRunResonanceConverted = true;
+            ConvertInventoryGlyphsToResonance();
+        }
+        BuildRunSummary(NewPhase == EGamePhase::Victory);
+    }
+
     SyncGameState();
 
     UE_LOG(LogGlyph, Log, TEXT("GamePhase: %s -> %s (Layer %d/%d)"),
@@ -849,7 +1138,36 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
         bWaveFinishedBroadcast = false;
         ApplyLayerEnvironment();
         UE_LOG(LogGlyph, Log, TEXT("LayerStart: Layer=%d/%d"), CurrentLayer, GetLayerCount());
+        //流程控制：第 1 层等待初始刻印选择，确认后由 HandleInitialPoolResolved 进入 Equip（5s 装配）
+        if (CurrentLayer == 1 && !bInitialPoolSelectionCompleted)
+        {
+            UE_LOG(LogGlyph, Log, TEXT("LayerStart: waiting for initial pool selection"));
+            break;
+        }
         SchedulePhase(EGamePhase::MobWave, LayerStartDelay);
+        break;
+
+    case EGamePhase::Equip:
+        if (InitialEquipDuration <= 0.f)
+        {
+            SetPhase(EGamePhase::MobWave);
+            break;
+        }
+        if (UWorld* World = GetWorld())
+        {
+            EquipRemaining = InitialEquipDuration;
+            EquipLastTickTime = World->GetTimeSeconds();
+            World->GetTimerManager().SetTimer(PhaseTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+            {
+                TickEquip();
+            }), 0.05f, true);
+            UE_LOG(LogGlyph, Log, TEXT("Equip: %.2fs to place glyphs (countdown pauses while inventory menu is open)"),
+                InitialEquipDuration);
+        }
+        else
+        {
+            SetPhase(EGamePhase::MobWave);
+        }
         break;
 
     case EGamePhase::MobWave:
@@ -863,7 +1181,34 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
 
     case EGamePhase::BossWave:
         AbsorbPheromoneForBoss();
-        SpawnBoss();
+        {
+            //流程控制：视角转场结束后延迟 BossSpawnDelay 秒再生成 Boss（ForcePhase 调试可跳过）
+            const bool bSkipDelay = bSkipBossSpawnDelayOnce;
+            bSkipBossSpawnDelayOnce = false;
+            if (BossSpawnDelay > 0.f && !bSkipDelay)
+            {
+                UWorld* World = GetWorld();
+                if (IsValid(World))
+                {
+                    bBossSpawnPending = true;
+                    UE_LOG(LogGlyph, Log, TEXT("BossWave: boss spawn delayed %.2fs (Layer=%d)"), BossSpawnDelay, CurrentLayer);
+                    World->GetTimerManager().SetTimer(PhaseTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+                    {
+                        bBossSpawnPending = false;
+                        UE_LOG(LogGlyph, Log, TEXT("BossWave: boss spawn delay elapsed, spawning boss"));
+                        SpawnBoss();
+                    }), BossSpawnDelay, false);
+                }
+                else
+                {
+                    SpawnBoss();
+                }
+            }
+            else
+            {
+                SpawnBoss();
+            }
+        }
         break;
 
     case EGamePhase::Epiphany:
@@ -922,7 +1267,8 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
         break;
 
     case EGamePhase::PlayerDeath:
-        UE_LOG(LogGlyph, Log, TEXT("PlayerDeath: waiting for restart input (Layer=%d)"), CurrentLayer);
+        UE_LOG(LogGlyph, Log, TEXT("PlayerDeath: waiting for result screen input (Layer=%d, ResonanceGained=%d, NewUnlocks=%d)"),
+            CurrentLayer, RunSummary.TotalResonanceGained, RunSummary.NewlyUnlockedPoolIDs.Num());
         break;
 
     default:
