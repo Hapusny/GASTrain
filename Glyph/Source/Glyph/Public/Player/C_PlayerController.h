@@ -23,6 +23,8 @@ class GLYPH_API AC_PlayerController : public APlayerController
 protected:
 	virtual void SetupInputComponent() override;
 
+	virtual void PlayerTick(float DeltaTime) override;
+
 private:
 
 	UPROPERTY(EditDefaultsOnly, Category = "C|Input")
@@ -62,6 +64,9 @@ private:
 
 	void Menu();
 
+	//瞬切：Q 键轮询（边沿触发）→ 当前搭配与预设互换；HUD 提示结果
+	void HandleQuickSwitch();
+
 	//测试关卡：菜单键（Tab）切换底部 6 格编辑模式，不打开库存菜单
 	bool ToggleTestRangeEditMode();
 
@@ -80,4 +85,7 @@ private:
 	bool IsGameplayInputBlocked() const;
 
 	bool bLookingMenu = false;
+
+	//Q 键上一帧按下状态（边沿检测）
+	bool bQuickSwitchKeyWasDown = false;
 };

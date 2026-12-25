@@ -11,6 +11,20 @@ namespace
 		const UEnum* AttributeEnum = StaticEnum<EGlyphAttribute>();
 		return IsValid(AttributeEnum) ? AttributeEnum->GetNameStringByValue(static_cast<int64>(Attribute)) : TEXT("Unknown");
 	}
+
+	FString GetPheromoneSlotName(EGlyphType SlotType)
+	{
+		switch (SlotType)
+		{
+		case EGlyphType::AttackBase:    return TEXT("AttackBase");
+		case EGlyphType::AttackVariant: return TEXT("AttackVariant");
+		case EGlyphType::SkillBase:     return TEXT("SkillBase");
+		case EGlyphType::SkillVariant:  return TEXT("SkillVariant");
+		case EGlyphType::MoveBase:      return TEXT("MoveBase");
+		case EGlyphType::MoveVariant:   return TEXT("MoveVariant");
+		default:                        return TEXT("None");
+		}
+	}
 }
 
 void AC_GameState::SetFlowState(int32 NewLayer, EGamePhase NewPhase)
@@ -46,6 +60,23 @@ void AC_GameState::AddPheromone(EGlyphAttribute Attribute, float Amount)
         *GetPheromoneAttributeName(Attribute), Amount, PheromoneData.TotalAmount);
 
     OnPheromoneChanged.Broadcast();
+}
+
+void AC_GameState::AddPheromoneKill(EGlyphAttribute Attribute, FName GlyphID, EGlyphType SlotType, float Amount, int32 KillCount)
+{
+	if (Attribute == EGlyphAttribute::None || Amount <= 0.f || KillCount <= 0)
+	{
+		UE_LOG(LogGlyph, Verbose, TEXT("Pheromone kill ignored: Attribute=%s Glyph=%s Slot=%s Amount=%.2f Count=%d"),
+			*GetPheromoneAttributeName(Attribute), *GlyphID.ToString(), *GetPheromoneSlotName(SlotType), Amount, KillCount);
+		return;
+	}
+
+	PheromoneData.AddKill(Attribute, GlyphID, SlotType, Amount, KillCount);
+	UE_LOG(LogGlyph, Log, TEXT("Pheromone from kill: Element=%s Glyph=%s Slot=%s Amount=%.2f Count=%d Total=%.2f"),
+		*GetPheromoneAttributeName(Attribute), *GlyphID.ToString(), *GetPheromoneSlotName(SlotType),
+		Amount, KillCount, PheromoneData.TotalAmount);
+
+	OnPheromoneChanged.Broadcast();
 }
 
 FPheromoneData AC_GameState::AbsorbPheromone()

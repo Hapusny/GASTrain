@@ -66,7 +66,7 @@ public:
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual UAttributeSet* GetAttributeSet() const override;
 	virtual void Tick(float DeltaSeconds) override;
-	virtual void HandleDeath(UClass* MarkedGlyphClass) override;
+	virtual void HandleDeath(const FGlyphKillSource& KillSource) override;
 
 	//由 UC_GlyphBase::SpawnSummon 初始化（SpawnActorDeferred 期间调用）
 	void InitSummon(const FGlyphSummonParams& InParams, UC_GlyphBase* InOwnerGlyph, AC_BaseCharacter* InCaster, TSubclassOf<UGameplayEffect> FallbackDamageEffect);

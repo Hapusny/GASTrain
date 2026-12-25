@@ -151,10 +151,10 @@ void AC_EnemyBase::ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage,
 	UE_LOG(LogGlyph, Verbose, TEXT("%s hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(Target), Damage);
 }
 
-void AC_EnemyBase::HandleDeath(UClass* MarkedGlyphClass)
+void AC_EnemyBase::HandleDeath(const FGlyphKillSource& KillSource)
 {
 	UE_LOG(LogGlyph, Log, TEXT("%s died: Class=%s Source=%s"),
-		*GetNameSafe(this), *GetNameSafe(GetClass()), *GetNameSafe(MarkedGlyphClass));
+		*GetNameSafe(this), *GetNameSafe(GetClass()), *GetNameSafe(KillSource.GlyphClass));
 
 	//只有持有库容的子类（刻印怪）需要清理
 	if (IsValid(GlyphInventoryComponent))GlyphInventoryComponent->RemoveAllGlyph();
@@ -163,9 +163,9 @@ void AC_EnemyBase::HandleDeath(UClass* MarkedGlyphClass)
 	AC_GameMode* GM = IsValid(World) ? Cast<AC_GameMode>(World->GetAuthGameMode()) : nullptr;
 	if (IsValid(GM)) {
 		//M-19/D1-3：无来源或 None 元素不计入信息素，但死亡与移除流程照常
-		GM->AddPheromoneForKill(MarkedGlyphClass);
+		GM->AddPheromoneForKill(KillSource);
 		GM->RemoveEnemy(this);
 	}
-	BP_HandleDeath(MarkedGlyphClass);
+	BP_HandleDeath(KillSource.GlyphClass);
 	Destroy();
 }

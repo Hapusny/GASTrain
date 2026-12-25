@@ -152,10 +152,10 @@ void AC_TargetDummy::BeginPlay()
 		RespawnDelay);
 }
 
-void AC_TargetDummy::HandleDeath(UClass* MarkedGlyphClass)
+void AC_TargetDummy::HandleDeath(const FGlyphKillSource& KillSource)
 {
 	UE_LOG(LogGlyph, Log, TEXT("%s target dummy killed: Source=%s -> respawn in %.1fs"),
-		*GetNameSafe(this), *GetNameSafe(MarkedGlyphClass), RespawnDelay);
+		*GetNameSafe(this), *GetNameSafe(KillSource.GlyphClass), RespawnDelay);
 
 	//死亡爆点（灰盒表现）
 	if (UWorld* World = GetWorld())

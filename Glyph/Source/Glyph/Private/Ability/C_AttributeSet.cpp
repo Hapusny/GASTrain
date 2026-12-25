@@ -8,6 +8,21 @@
 #include "Ability/C_Tags.h"
 #include "GlyphLog.h"
 
+namespace
+{
+	//击杀归因元素：优先取伤害 spec 上的元素标签（ApplyDamageToTarget 写入的动态标签），其次回退来源刻印自身元素
+	EGlyphAttribute ResolveKillAttribute(const FGameplayEffectSpec& Spec, const UC_GlyphBase* SourceGlyph)
+	{
+		FGameplayTagContainer AllAssetTags;
+		Spec.GetAllAssetTags(AllAssetTags);
+		if (AllAssetTags.HasTag(CTags::Datas::Elements::Fire)) return EGlyphAttribute::Fire;
+		if (AllAssetTags.HasTag(CTags::Datas::Elements::Water)) return EGlyphAttribute::Water;
+		if (AllAssetTags.HasTag(CTags::Datas::Elements::Wind)) return EGlyphAttribute::Wind;
+		if (AllAssetTags.HasTag(CTags::Datas::Elements::Soil)) return EGlyphAttribute::Soil;
+		return IsValid(SourceGlyph) ? SourceGlyph->GlyphAttribute : EGlyphAttribute::None;
+	}
+}
+
 void UC_AttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data)
 {
 	Super::PostGameplayEffectExecute(Data);
@@ -56,14 +71,21 @@ void UC_AttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallback
 		// 死亡判定（M-19：无有效来源也要走死亡流程；只在生命由正数归零时触发一次）
 		if (GetHealth() <= 0.f && OldHealth > 0.f)
 		{
-			// 提取伤害来源Glyph（可为空）
+			// 击杀归因：来源刻印实例（伤害元素 / 刻印ID / 放置槽）——信息素与 Boss 生成使用
 			UC_GlyphBase* SourceGlyph = Cast<UC_GlyphBase>(Data.EffectSpec.GetContext().GetSourceObject());
-			UClass* SourceGlyphClass = IsValid(SourceGlyph) ? SourceGlyph->GetClass() : nullptr;
+			FGlyphKillSource KillSource;
+			if (IsValid(SourceGlyph))
+			{
+				KillSource.GlyphClass = SourceGlyph->GetClass();
+				KillSource.GlyphID = SourceGlyph->GetGlyphID();
+				KillSource.Attribute = ResolveKillAttribute(Data.EffectSpec, SourceGlyph);
+				KillSource.PlacementSlot = SourceGlyph->GlyphType;
+			}
 
 			// 调用死亡处理函数
 			if (IsValid(SelfCharacter)) {
-				SelfCharacter->HandleDeath(SourceGlyphClass);
-				if (SourceGlyphClass == nullptr) {
+				SelfCharacter->HandleDeath(KillSource);
+				if (!IsValid(SourceGlyph)) {
 					UE_LOG(LogGlyph, Log, TEXT("%s died without a valid glyph source"), *GetNameSafe(SelfCharacter));
 				}
 			}

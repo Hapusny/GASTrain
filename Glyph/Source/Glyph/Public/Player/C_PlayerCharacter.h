@@ -74,7 +74,7 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason)override;
 
 	//D1-7：玩家死亡入口；停移动/取消能力并通知 GameMode 进入 PlayerDeath
-	virtual void HandleDeath(UClass* MarkedGlyphClass)override;
+	virtual void HandleDeath(const FGlyphKillSource& KillSource) override;
 
 	UPROPERTY(VisibleAnywhere,BlueprintReadOnly)
 	TObjectPtr<UC_UIComponent>UIComponent;

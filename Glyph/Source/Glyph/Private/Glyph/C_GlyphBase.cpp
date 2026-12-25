@@ -14,6 +14,7 @@
 #include "Glyph/VFX/C_GreyFxActor.h"
 #include "EngineUtils.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Glyph/C_FusedGlyph.h"
 #include "Character/C_BaseCharacter.h"
 #include "AbilitySystemComponent.h"
 #include "Ability/C_AttributeSet.h"
@@ -90,6 +91,40 @@ FName UC_GlyphBase::GetGlyphID() const
 {
     //D0-2：GlyphID 未填时回退 GlyphName，保证 8 枚 BP 迁移期唯一性可用
     return GlyphID.IsNone() ? GlyphName : GlyphID;
+}
+
+FString UC_GlyphBase::GetDisplayName() const
+{
+    //融合刻印默认显示名 = 主源显示名 + "+" + 副源显示名（如 火痕+燃屑）；GlyphID 仍为合成 ID
+    if (const UC_FusedGlyph* Fused = Cast<UC_FusedGlyph>(this))
+    {
+        if (IsValid(Fused->MainGlyph) && IsValid(Fused->SecondaryGlyph))
+        {
+            return FString::Printf(TEXT("%s+%s"), *Fused->MainGlyph->GetDisplayName(), *Fused->SecondaryGlyph->GetDisplayName());
+        }
+    }
+
+    struct FEntry { const TCHAR* ID; const TCHAR* Name; };
+    static const FEntry Entries[] = {
+        { TEXT("FireScar"), TEXT("火痕") },
+        { TEXT("EmberShard"), TEXT("燃屑") },
+        { TEXT("Dewdrop"), TEXT("露珠") },
+        { TEXT("Soak"), TEXT("浸润") },
+        { TEXT("Zephyr"), TEXT("轻风") },
+        { TEXT("Rift"), TEXT("间隙") },
+        { TEXT("Gravel"), TEXT("沉砾") },
+        { TEXT("Slab"), TEXT("岩片") },
+        { TEXT("Terracotta"), TEXT("陶俑") },
+        { TEXT("TideMist"), TEXT("潮雾") },
+        { TEXT("Echo"), TEXT("回音") },
+        { TEXT("BeaconFire"), TEXT("连烽") },
+    };
+    const FName OwnID = GetGlyphID();
+    for (const FEntry& Entry : Entries)
+    {
+        if (OwnID == FName(Entry.ID))return FString(Entry.Name);
+    }
+    return OwnID.ToString();
 }
 
 void UC_GlyphBase::ApplyAITags(const TArray<FName>& AttackTags, const TArray<FName>& SkillTags, const TArray<FName>& MoveTags)
@@ -192,7 +227,7 @@ void ClampConfigurationContext(FGlyphConfigurationContext& Context)
 
 FGlyphConfigurationContext BuildRunningContext(
     const UC_GlyphBase* BaseGlyph,
-    const UC_GlyphBase* VariantGlyph,
+    const TArray<UC_GlyphBase*>& VariantGlyphs,
     EGlyphType SlotType,
     int32 Level,
     const TArray<FGlyphAffix>& Affixes)
@@ -242,12 +277,13 @@ FGlyphConfigurationContext BuildRunningContext(
     for (const FGlyphAffix& Affix : Affixes)ApplyGlyphAffix(Context, Affix);
 
     //4. 变位预处理（PreProcessContext 为蓝图事件，非 const）；Cooldown/BaseTags 禁止改写（MontageRate 已解禁）
-    if (IsValid(VariantGlyph)) {
+    //融合路由后变位来源可以有多个，按数组顺序依次应用（融合本位：副源 → 槽位变位；融合变位：主源 → 副源）
+    for (UC_GlyphBase* VariantGlyph : VariantGlyphs) {
+        if (!IsValid(VariantGlyph)) continue;
         const float PreVariantCooldown = Context.Cooldown;
         const FGameplayTagContainer PreVariantBaseTags = Context.BaseTags;
 
-        UC_GlyphBase* MutableVariant = const_cast<UC_GlyphBase*>(VariantGlyph);
-        Context = MutableVariant->PreProcessContext(SlotType, Context);
+        Context = VariantGlyph->PreProcessContext(SlotType, Context);
 
         if (!FMath::IsNearlyEqual(Context.Cooldown, PreVariantCooldown)) {
             LogVariantWriteIgnored(VariantGlyph, TEXT("Cooldown"), PreVariantCooldown, Context.Cooldown);
@@ -262,11 +298,23 @@ FGlyphConfigurationContext BuildRunningContext(
     //5. 钳制（蓄力结算在运行时完成后再调用一次）
     ClampConfigurationContext(Context);
 
-    UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: Glyph=%s Slot=%d Level=%d Affixes=%d Damage=%.2f SpawnDamage=%.2f EffectTime=%.2f Cooldown=%.2f"),
-        *BaseGlyph->GetGlyphID().ToString(), static_cast<int32>(SlotType), Level, Affixes.Num(),
+    UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: Glyph=%s Slot=%d Level=%d Affixes=%d Variants=%d Damage=%.2f SpawnDamage=%.2f EffectTime=%.2f Cooldown=%.2f"),
+        *BaseGlyph->GetGlyphID().ToString(), static_cast<int32>(SlotType), Level, Affixes.Num(), VariantGlyphs.Num(),
         Context.Damage, Context.SpawnActorContext.Damage, Context.EffectTime, Context.Cooldown);
 
     return Context;
+}
+
+FGlyphConfigurationContext BuildRunningContext(
+    const UC_GlyphBase* BaseGlyph,
+    const UC_GlyphBase* VariantGlyph,
+    EGlyphType SlotType,
+    int32 Level,
+    const TArray<FGlyphAffix>& Affixes)
+{
+    TArray<UC_GlyphBase*> VariantGlyphs;
+    if (IsValid(VariantGlyph)) VariantGlyphs.Add(const_cast<UC_GlyphBase*>(VariantGlyph));
+    return BuildRunningContext(BaseGlyph, VariantGlyphs, SlotType, Level, Affixes);
 }
 
 void UC_GlyphBase::BaseEvent(EBaseEventType EventType, const FGlyphEventContext& Context)
@@ -653,6 +701,12 @@ TArray<AActor*> UC_GlyphBase::LineCollisionHitCheckEx(AActor* AvatarActor, float
     return ActorsHit;
 }
 
+bool UC_GlyphBase::IsMeleeExecution() const
+{
+    static const FGameplayTag MeleeTag = FGameplayTag::RequestGameplayTag(FName(TEXT("Tags.AI.Melee")), false);
+    return MeleeTag.IsValid() && RunningConfiguration.BaseTags.HasTag(MeleeTag);
+}
+
 float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> DamageEffect,UObject* OptionalParticleSystem)
 {
     if (!IsValid(Target))return 0.f;
@@ -685,6 +739,10 @@ float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttr
     {
         Damage *= 1.5f;
     }
+
+    //近战吸血：结算前后读取目标生命差（实际伤害）作为回复基数
+    UC_AttributeSet* TargetAttributes = Cast<UC_AttributeSet>(TargetCharacter->GetAttributeSet());
+    const float TargetHealthBefore = IsValid(TargetAttributes) ? TargetAttributes->GetHealth() : 0.f;
 
     if (IsValid(DamageEffect)) {
         FGameplayEffectContextHandle ContextHandle = ASC->MakeEffectContext();
@@ -720,6 +778,29 @@ float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttr
             }
 
             ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+        }
+    }
+
+    //近战吸血：玩家方近战执行按实际掉血 × MeleeLifestealRatio 回复施法者生命（多目标分别结算）
+    if (IsValid(TargetAttributes)
+        && IsMeleeExecution()
+        && IsValid(OwnerCharacter)
+        && OwnerCharacter != TargetCharacter
+        && OwnerCharacter->IsPlayerControlled())
+    {
+        const float ActualDamage = FMath::Max(0.f, TargetHealthBefore - TargetAttributes->GetHealth());
+        if (ActualDamage > 0.f)
+        {
+            const UC_AttributeSet* OwnerAttributes = Cast<UC_AttributeSet>(OwnerCharacter->GetAttributeSet());
+            if (IsValid(OwnerAttributes) && OwnerAttributes->GetHealth() > 0.f)
+            {
+                const float Healed = HealTarget(OwnerCharacter, ActualDamage * MeleeLifestealRatio);
+                if (Healed > 0.f)
+                {
+                    UE_LOG(LogGlyph, Verbose, TEXT("Melee lifesteal: Glyph=%s Damage=%.2f Heal=%.2f"),
+                        *GetGlyphID().ToString(), ActualDamage, Healed);
+                }
+            }
         }
     }
 

@@ -295,7 +295,7 @@ FString UC_GlyphDetailWidget::BuildGlyphTitle(const UC_GlyphBase* Glyph) const
 		: FString::Printf(TEXT("Lv%d/%d"), Glyph->CurrentLevel, FMath::Max(1, Glyph->MaxLevel));
 
 	return FString::Printf(TEXT("%s  %s  [%s] · %s"),
-		*Glyph->GetGlyphID().ToString(), *LevelText,
+		*Glyph->GetDisplayName(), *LevelText,
 		*GetDetailElementName(Glyph->GlyphAttribute),
 		*DescribePosition(Glyph->GlyphType));
 }
@@ -320,8 +320,8 @@ FString UC_GlyphDetailWidget::BuildGlyphMeta(const UC_GlyphBase* Glyph) const
 	if (const UC_FusedGlyph* Fused = Cast<UC_FusedGlyph>(Glyph))
 	{
 		FusionText = FString::Printf(TEXT("融合：%s + %s（不可升级/再融合）"),
-			IsValid(Fused->MainGlyph) ? *Fused->MainGlyph->GetGlyphID().ToString() : TEXT("?"),
-			IsValid(Fused->SecondaryGlyph) ? *Fused->SecondaryGlyph->GetGlyphID().ToString() : TEXT("?"));
+			IsValid(Fused->MainGlyph) ? *Fused->MainGlyph->GetDisplayName() : TEXT("?"),
+			IsValid(Fused->SecondaryGlyph) ? *Fused->SecondaryGlyph->GetDisplayName() : TEXT("?"));
 	}
 
 	return FString::Printf(TEXT("    词条：%s  · %s"), *AffixText, *FusionText);

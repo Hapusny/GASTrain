@@ -269,7 +269,7 @@ namespace GlyphDebugCommands
 
 		for (AC_EnemyBase* Enemy : Enemies)
 		{
-			Enemy->HandleDeath(nullptr);
+			Enemy->HandleDeath(FGlyphKillSource());
 		}
 
 		Report(FString::Printf(TEXT("Glyph.KillAll: killed %d enemies (no pheromone source)"), Enemies.Num()), true);
@@ -296,7 +296,7 @@ namespace GlyphDebugCommands
 			AttributeSet->SetHealth(0.f);
 		}
 
-		PlayerCharacter->HandleDeath(nullptr);
+		PlayerCharacter->HandleDeath(FGlyphKillSource());
 		Report(TEXT("Glyph.KillPlayer: player death triggered (no glyph source)"), true);
 	}
 
@@ -836,6 +836,55 @@ namespace GlyphDebugCommands
 		GameState->AddPheromone(Attribute, Amount);
 		Report(FString::Printf(TEXT("Glyph.Pheromone: added %s %.2f, total %.2f"),
 			*Args[0], Amount, GameState->GetPheromoneTotal()), true);
+	}
+
+	//击杀归因调试入口：写入一条击杀记录（元素 / 刻印 / 放置槽：槽位+位格），用于无头验证 Boss 抗性与各槽权重
+	void HandlePheromoneKill(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!IsValid(World))
+		{
+			Report(TEXT("Glyph.PheromoneKill: world is invalid"), false);
+			return;
+		}
+
+		if (Args.Num() < 3)
+		{
+			Report(TEXT("Usage: Glyph.PheromoneKill <Fire|Water|Wind|Soil> <GlyphID> <AttackBase|AttackVariant|SkillBase|SkillVariant|MoveBase|MoveVariant> [KillCount]"), false);
+			return;
+		}
+
+		EGlyphAttribute Attribute = EGlyphAttribute::None;
+		if (!ParseGlyphAttribute(Args[0], Attribute) || Attribute == EGlyphAttribute::None)
+		{
+			Report(FString::Printf(TEXT("Glyph.PheromoneKill: invalid attribute '%s'"), *Args[0]), false);
+			return;
+		}
+
+		EGlyphType SlotType = EGlyphType::None;
+		if (!ParseGlyphSlotType(Args[2], SlotType) || SlotType == EGlyphType::None)
+		{
+			Report(FString::Printf(TEXT("Glyph.PheromoneKill: invalid slot '%s'"), *Args[2]), false);
+			return;
+		}
+
+		const int32 KillCount = Args.Num() > 3 ? FCString::Atoi(*Args[3]) : 1;
+		if (KillCount <= 0)
+		{
+			Report(FString::Printf(TEXT("Glyph.PheromoneKill: kill count must be positive (got '%s')"), Args.Num() > 3 ? *Args[3] : TEXT("1")), false);
+			return;
+		}
+
+		AC_GameState* GameState = Cast<AC_GameState>(World->GetGameState());
+		if (!IsValid(GameState))
+		{
+			Report(TEXT("Glyph.PheromoneKill: C_GameState not found"), false);
+			return;
+		}
+
+		//调试入口按每次击杀权重 1 计入为 KillCount 次击杀
+		GameState->AddPheromoneKill(Attribute, FName(*Args[1]), SlotType, 1.f, KillCount);
+		Report(FString::Printf(TEXT("Glyph.PheromoneKill: %s %s @%s x%d (total %.2f)"),
+			*Args[0], *Args[1], *GetGlyphSlotName(SlotType), KillCount, GameState->GetPheromoneTotal()), true);
 	}
 
 	void HandlePhase(const TArray<FString>& Args, UWorld* World)
@@ -1540,6 +1589,22 @@ namespace GlyphDebugCommands
 			return;
 		}
 
+		if (Mode.Equals(TEXT("Swap"), ESearchCase::IgnoreCase))
+		{
+			//瞬切（等价 Q）：当前搭配写回预设 + 应用原预设
+			FString Reason;
+			const bool bRebased = Inventory->HasSavedPreset();
+			const bool bSwitched = Inventory->QuickSwitchPreset(Reason);
+			const FString Detail = bSwitched
+				? FString::Printf(TEXT(" (%s, cooldown=%.1fs)"),
+					bRebased ? TEXT("swapped with preset") : TEXT("saved current as preset"),
+					Inventory->GetPresetCooldownRemaining())
+				: Reason;
+			Report(FString::Printf(TEXT("Glyph.Preset: %s%s"),
+				bSwitched ? TEXT("swapped") : TEXT("failed - "), *Detail), bSwitched);
+			return;
+		}
+
 		//Info
 		FString Reason;
 		const bool bCanApply = Inventory->CanApplyPreset(Reason);
@@ -1884,6 +1949,11 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphPheromoneCommand(
 	TEXT("Add pheromone to the current layer account. Usage: Glyph.Pheromone <Fire|Water|Wind|Soil> <Amount>"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePheromone));
 
+static FAutoConsoleCommandWithWorldAndArgs GlyphPheromoneKillCommand(
+	TEXT("Glyph.PheromoneKill"),
+	TEXT("Add a kill attribution record (element/glyph/slot) to the layer account. Usage: Glyph.PheromoneKill <Fire|Water|Wind|Soil> <GlyphID> <AttackBase|AttackVariant|SkillBase|SkillVariant|MoveBase|MoveVariant> [KillCount]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePheromoneKill));
+
 static FAutoConsoleCommandWithWorldAndArgs GlyphSeedCommand(
 	TEXT("Glyph.Seed"),
 	TEXT("Seed FMath and the GameMode random stream for reproducible runs. Usage: Glyph.Seed <int>"),
@@ -2011,7 +2081,7 @@ static FAutoConsoleCommandWithWorldAndArgs GlyphPlaceCommand(
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphPresetCommand(
 	TEXT("Glyph.Preset"),
-	TEXT("Save/apply/inspect the 6-slot preset. Usage: Glyph.Preset <Save|Apply|Info>"),
+	TEXT("Save/apply/swap/inspect the 6-slot preset. Usage: Glyph.Preset <Save|Apply|Swap|Info> (Swap = Q quick switch)"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GlyphDebugCommands::HandlePreset));
 
 static FAutoConsoleCommandWithWorldAndArgs GlyphMenuCommand(

@@ -56,7 +56,7 @@ public:
 	virtual void BeginPlay() override;
 
 	//不调用 Super：AC_EnemyBase::HandleDeath 会直接 Destroy 并走主流程 GameMode 计数；重生由测试 GameMode 负责
-	virtual void HandleDeath(UClass* MarkedGlyphClass) override;
+	virtual void HandleDeath(const FGlyphKillSource& KillSource) override;
 
 	//血量上限（默认高血量）
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "C|TestRange")

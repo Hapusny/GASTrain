@@ -14,7 +14,6 @@ class UC_GlyphDetailWidget;
 class UC_GlyphEpiphanyWidget;
 class UC_GlyphInitialPoolWidget;
 class UC_GlyphInventoryWidget;
-class UC_GlyphPresetWidget;
 class UC_RunResultWidget;
 class UC_StartScreenWidget;
 class UC_TestRangeWidget;
@@ -40,11 +39,8 @@ public:
 
 	void CloseWidget();
 
-	UFUNCTION()
-	void OnGlyphInventoryChanged(bool bAdded, FName GlyphName);
-
-	UFUNCTION()
-	void OnGlyphTypeChanged(EGlyphType NewType, FName GlyphName,EGlyphType OldType);
+	//HUD 提示（获得刻印 / 残响 / 瞬切结果等），持续 Duration 秒后自动消失
+	void ShowNotice(const FString& Message, float Duration = 3.f);
 
 	//D2-2：获取弹窗显示/关闭与 HUD 提示
 	UFUNCTION()
@@ -109,6 +105,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_GlyphInventoryWidget>GlyphInventoryWidgetClass;
 
+	//库存面板使用纯 C++ 控件树；默认 true，忽略 BP 里旧的 BP_C_GlyphInventoryWidget 类覆盖
+	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
+	bool bUseCppGlyphInventoryWidget = true;
+
 	//D1-6：战斗 HUD 类；默认使用纯 C++ 控件树
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_CombatHUDWidget> CombatHUDWidgetClass;
@@ -136,10 +136,6 @@ public:
 	//流程控制：死亡/通关结算界面；默认纯 C++ 控件树
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
 	TSubclassOf<UC_RunResultWidget> RunResultWidgetClass;
-
-	//D2-5：预设面板；随库存菜单显示
-	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
-	TSubclassOf<UC_GlyphPresetWidget> PresetWidgetClass;
 
 	//D2-6：详情面板；随库存菜单显示
 	UPROPERTY(EditDefaultsOnly, Category = "C|UI")
@@ -172,16 +168,13 @@ private:
 	TObjectPtr<UC_RunResultWidget> RunResultWidget;
 
 	UPROPERTY()
-	TObjectPtr<UC_GlyphPresetWidget> PresetWidget;
-
-	UPROPERTY()
 	TObjectPtr<UC_GlyphDetailWidget> DetailWidget;
 
 	//测试关卡：底部 6 格刻印编辑条
 	UPROPERTY()
 	TObjectPtr<UC_TestRangeWidget> TestRangeWidget;
 
-	//D2-5/D2-6：模态弹窗期间隐藏预设/详情侧栏，关闭后按库存界面状态恢复
+	//D2-6：模态弹窗期间隐藏详情侧栏，关闭后按库存界面状态恢复
 	void SetMenuSidePanelsVisible(bool bVisible);
 
 	//D2-2：弹窗打开前游戏未暂停时，关闭后恢复

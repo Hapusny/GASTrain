@@ -29,7 +29,7 @@ UAttributeSet* AC_BaseCharacter::GetAttributeSet() const
 	return nullptr;
 }
 
-void AC_BaseCharacter::HandleDeath(UClass* MarkedGlyphClass)
+void AC_BaseCharacter::HandleDeath(const FGlyphKillSource& KillSource)
 {
 }
 

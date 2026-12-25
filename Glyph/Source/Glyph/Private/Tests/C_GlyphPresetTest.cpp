@@ -121,6 +121,66 @@ bool FGlyphPresetInvalidRefsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Dewdrop still in move slot"), Inventory->GetSlotContent(EGlyphType::MoveBase) == Dewdrop);
 	TestTrue(TEXT("attack slot stays empty"), Inventory->GetSlotContent(EGlyphType::AttackBase) == nullptr);
 
+	//瞬切（Q）同样拒绝并保持当前配置（不把当前写回失效预设）
+	TestFalse(TEXT("quick switch with fused source rejected"), Inventory->QuickSwitchPreset(Reason));
+	TestFalse(TEXT("quick switch invalid reason provided"), Reason.IsEmpty());
+	TestTrue(TEXT("fused glyph still in skill slot after quick switch reject"), Inventory->GetSlotContent(EGlyphType::SkillBase) == FusedGlyph);
+	TestTrue(TEXT("Dewdrop still in move slot after quick switch reject"), Inventory->GetSlotContent(EGlyphType::MoveBase) == Dewdrop);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphPresetQuickSwitchTest, "Glyph.Preset.QuickSwitchSwap", EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FGlyphPresetQuickSwitchTest::RunTest(const FString& Parameters)
+{
+	UClass* FireScarClass = LoadPresetGlyphClass(0);
+	UClass* EmberShardClass = LoadPresetGlyphClass(1);
+	if (!TestTrue(TEXT("glyph classes loaded"), IsValid(FireScarClass) && IsValid(EmberShardClass)))return false;
+
+	UC_GlyphInventoryComponent* Inventory = MakePresetInventory();
+	if (!TestTrue(TEXT("inventory created"), IsValid(Inventory)))return false;
+
+	UC_GlyphBase* FireScar = Inventory->AddGlyph(FireScarClass);
+	UC_GlyphBase* EmberShard = Inventory->AddGlyph(EmberShardClass);
+	if (!TestTrue(TEXT("glyphs added"), IsValid(FireScar) && IsValid(EmberShard)))return false;
+
+	Inventory->SetGlyphType(FireScar, EGlyphType::AttackBase);
+	Inventory->SetGlyphType(EmberShard, EGlyphType::SkillBase);
+
+	//尚无预设：Q 只把当前搭配保存为预设（不切换、不触发冷却）
+	FString Reason;
+	TestTrue(TEXT("quick switch without preset succeeds"), Inventory->QuickSwitchPreset(Reason));
+	TestTrue(TEXT("preset saved by first Q"), Inventory->HasSavedPreset());
+	TestEqual(TEXT("no cooldown for save-only Q"), Inventory->GetPresetCooldownRemaining(), 0.f);
+	TestTrue(TEXT("slots unchanged by save-only Q"), Inventory->GetSlotContent(EGlyphType::AttackBase) == FireScar
+		&& Inventory->GetSlotContent(EGlyphType::SkillBase) == EmberShard);
+	TestTrue(TEXT("preset captured current"), Inventory->GetPresetSlotContent(EGlyphType::AttackBase) == FireScar
+		&& Inventory->GetPresetSlotContent(EGlyphType::SkillBase) == EmberShard);
+
+	//把当前搭配改成另一套：两枚刻印交换槽位
+	Inventory->SetGlyphType(FireScar, EGlyphType::SkillBase);
+	TestTrue(TEXT("current swapped to variant loadout"), Inventory->GetSlotContent(EGlyphType::AttackBase) == EmberShard
+		&& Inventory->GetSlotContent(EGlyphType::SkillBase) == FireScar);
+
+	//Q：当前搭配写回预设，应用原预设（当前 ↔ 预设互换）
+	Reason.Reset();
+	TestTrue(TEXT("quick switch swaps current and preset"), Inventory->QuickSwitchPreset(Reason));
+	TestTrue(TEXT("swap reason cleared"), Reason.IsEmpty());
+	TestTrue(TEXT("current becomes old preset"), Inventory->GetSlotContent(EGlyphType::AttackBase) == FireScar
+		&& Inventory->GetSlotContent(EGlyphType::SkillBase) == EmberShard);
+	TestTrue(TEXT("preset becomes outgoing current"), Inventory->GetPresetSlotContent(EGlyphType::AttackBase) == EmberShard
+		&& Inventory->GetPresetSlotContent(EGlyphType::SkillBase) == FireScar);
+	TestTrue(TEXT("cooldown started after swap"), Inventory->GetPresetCooldownRemaining() > 0.f);
+
+	//冷却中再次 Q 被拒绝，当前与预设都不变
+	TestFalse(TEXT("second quick switch rejected by cooldown"), Inventory->QuickSwitchPreset(Reason));
+	TestFalse(TEXT("cooldown reason provided"), Reason.IsEmpty());
+	TestTrue(TEXT("current unchanged after cooldown reject"), Inventory->GetSlotContent(EGlyphType::AttackBase) == FireScar
+		&& Inventory->GetSlotContent(EGlyphType::SkillBase) == EmberShard);
+	TestTrue(TEXT("preset unchanged after cooldown reject"), Inventory->GetPresetSlotContent(EGlyphType::AttackBase) == EmberShard
+		&& Inventory->GetPresetSlotContent(EGlyphType::SkillBase) == FireScar);
+
 	return true;
 }
 

@@ -9,8 +9,8 @@
 /**
  * 融合对象：
  * - 等级/词条/三套配置继承主源；
- * - 作为本位时执行主源本位、副源变位（由库存路由）；
- * - 作为变位时只提供副源变位；
+ * - 作为本位时执行主源本位，绑定副源变位 + 同槽位的外部位变（由库存解析）；
+ * - 作为变位时绑定主源、副源两套变位（作用于槽位本位）；
  * - 不可升级、不可再融合；源实例保留在本对象内（不在库容中）。
  */
 UCLASS()
@@ -31,6 +31,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|Glyph|Fused")
 	UC_GlyphBase* GetSecondaryGlyph() const { return SecondaryGlyph; }
 
-	//变位角色：融合对象放变位时只走副源变位
+	//变位角色（外部直接调用时）：依次应用主源、副源变位；库存激活走槽位解析器，分别传入主/副源
 	virtual FGlyphConfigurationContext PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context) override;
 };

@@ -21,6 +21,8 @@ class GLYPH_API UC_GlyphChoiceButton : public UButton
 	GENERATED_BODY()
 
 public:
+	UC_GlyphChoiceButton();
+
 	UPROPERTY(BlueprintReadWrite, Category = "C|UI")
 	int32 ChoiceIndex = -1;
 

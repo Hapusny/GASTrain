@@ -145,7 +145,7 @@ void AC_GlyphSummonActor::Tick(float DeltaSeconds)
 	}
 }
 
-void AC_GlyphSummonActor::HandleDeath(UClass* MarkedGlyphClass)
+void AC_GlyphSummonActor::HandleDeath(const FGlyphKillSource& KillSource)
 {
 	//被摧毁：L3 嘲讽泥偶爆炸（半径 2m / 5 点）
 	if (Params.ExplodeOnDeathRadius > 0.f)

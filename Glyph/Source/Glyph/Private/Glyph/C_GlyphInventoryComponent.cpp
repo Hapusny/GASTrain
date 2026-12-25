@@ -31,7 +31,7 @@ namespace
 		}
 	}
 
-	//D2-3：本位 ↔ 同功能槽变位
+	//本位槽 → 同功能槽变位槽（给变位来源刻印分发当前放置槽：变位逻辑按 GlyphType 分槽 + 击杀归因记录放置槽）
 	EGlyphType GetVariantSlotType(EGlyphType BaseType)
 	{
 		switch (BaseType) {
@@ -39,16 +39,6 @@ namespace
 		case EGlyphType::SkillBase:  return EGlyphType::SkillVariant;
 		case EGlyphType::MoveBase:   return EGlyphType::MoveVariant;
 		default:                     return EGlyphType::None;
-		}
-	}
-
-	EGlyphType GetBaseSlotType(EGlyphType VariantType)
-	{
-		switch (VariantType) {
-		case EGlyphType::AttackVariant: return EGlyphType::AttackBase;
-		case EGlyphType::SkillVariant:  return EGlyphType::SkillBase;
-		case EGlyphType::MoveVariant:   return EGlyphType::MoveBase;
-		default:                        return EGlyphType::None;
 		}
 	}
 }
@@ -164,22 +154,7 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 	}
 	if (TargetType == TargetGlyph->GlyphType)return;
 
-	//D2-3：融合刻印放本位时该功能槽变位位必须为空；本位为融合时变位位不能再放
-	if (Cast<UC_FusedGlyph>(TargetGlyph)) {
-		const EGlyphType VariantSlotType = GetVariantSlotType(TargetType);
-		if (VariantSlotType != EGlyphType::None && IsValid(SlotContent(0, VariantSlotType))) {
-			UE_LOG(LogGlyph, Warning, TEXT("SetGlyphType rejected: fused glyph %s requires an empty variant slot"),
-				*TargetGlyph->GetGlyphID().ToString());
-			return;
-		}
-	}
-	const EGlyphType BaseSlotType = GetBaseSlotType(TargetType);
-	if (BaseSlotType != EGlyphType::None && Cast<UC_FusedGlyph>(SlotContent(0, BaseSlotType))) {
-		UE_LOG(LogGlyph, Warning, TEXT("SetGlyphType rejected: %s cannot join a variant slot whose base is a fused glyph"),
-			*TargetGlyph->GetGlyphID().ToString());
-		return;
-	}
-
+	//融合刻印可作为本位或变位，也可与槽位里的另一枚变位/本位共存（激活时按 ResolveSlotRouting 叠加）
 	const EGlyphType OldType = TargetGlyph->GlyphType;
 
 	UnbindGlyph();
@@ -202,6 +177,39 @@ void UC_GlyphInventoryComponent::SetGlyphType(UC_GlyphBase* TargetGlyph, EGlyphT
 		*TargetGlyph->GetGlyphID().ToString(), *GlyphTypeToString(OldType), *GlyphTypeToString(TargetType));
 
 	BindGlyph();
+}
+
+void UC_GlyphInventoryComponent::UnequipSlot(EGlyphType SlotType)
+{
+	if (SlotType == EGlyphType::None || !IsValidSlotStateIndex(SlotType)) {
+		UE_LOG(LogGlyph, Warning, TEXT("UnequipSlot rejected: invalid slot type %d"), static_cast<int32>(SlotType));
+		return;
+	}
+
+	UC_GlyphBase* OldGlyph = SlotContent(0, SlotType);
+	if (!IsValid(OldGlyph))return;
+
+	if (IsGlyphExecuting(OldGlyph)) {
+		OldGlyph->InterruptExecution();
+		OldGlyph = SlotContent(0, SlotType);
+		if (!IsValid(OldGlyph))return;
+	}
+
+	const FName OldName = OldGlyph->GlyphName;
+	const FString OldID = OldGlyph->GetGlyphID().ToString();
+	const bool bInInventory = IsGlyphInInventory(OldGlyph);
+
+	UnbindGlyph();
+	SlotContent(1, SlotType);
+	OldGlyph->GlyphType = EGlyphType::None;
+	DirectSlotGlyphs[static_cast<int32>(SlotType)] = nullptr;
+	if (!bInInventory)OldGlyph->MarkAsGarbage();
+	BindGlyph();
+
+	OnGlyphTypeChange.Broadcast(EGlyphType::None, OldName, SlotType);
+
+	UE_LOG(LogGlyph, Log, TEXT("Glyph slot unequipped: %s (was %s%s)"),
+		*GlyphTypeToString(SlotType), *OldID, bInInventory ? TEXT("") : TEXT(", sandbox instance"));
 }
 
 //---- 测试关卡：沙盒直放（不经 8 格库容；同一刻印可放多格，各格独立实例）----
@@ -424,30 +432,15 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 		}
 	}
 
-	//D2-3：融合路由——本位用主源执行、副源变位；变位只用副源
-	UC_GlyphBase* ExecuteBase = BaseGlyph;
-	UC_GlyphBase* VariantForContext = VariantGlyph;
-	if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(BaseGlyph))
+	//融合路由：作为本位 = 执行单元1本位 + 绑定单元2变位与槽位变位；作为变位 = 执行槽位本位 + 绑定单元1、2变位
+	const FGlyphSlotRouting Routing = ResolveSlotRouting(BaseGlyph, VariantGlyph);
+	if (!IsValid(Routing.ExecuteBase))
 	{
-		if (!IsValid(FusedBase->MainGlyph) || !IsValid(FusedBase->SecondaryGlyph))
-		{
-			UE_LOG(LogGlyph, Warning, TEXT("ActivateSlotGlyph rejected: fused glyph %s has invalid sources"),
-				*BaseGlyph->GetGlyphID().ToString());
-			return false;
-		}
-
-		ExecuteBase = FusedBase->MainGlyph;
-		VariantForContext = FusedBase->SecondaryGlyph;
-		if (IsValid(VariantGlyph))
-		{
-			UE_LOG(LogGlyph, Warning, TEXT("ActivateSlotGlyph: fused base %s ignores external variant %s"),
-				*BaseGlyph->GetGlyphID().ToString(), *VariantGlyph->GetGlyphID().ToString());
-		}
+		UE_LOG(LogGlyph, Warning, TEXT("ActivateSlotGlyph rejected: slot routing invalid (Base=%s Variant=%s)"),
+			*GetNameSafe(BaseGlyph), *GetNameSafe(VariantGlyph));
+		return false;
 	}
-	else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(VariantGlyph))
-	{
-		VariantForContext = FusedVariant->SecondaryGlyph;
-	}
+	UC_GlyphBase* ExecuteBase = Routing.ExecuteBase;
 
 	//露珠隐身：施放普攻/技能槽即解除隐身（位移槽不解除）；L3 隐身来源 → 本次执行刻印首次伤害 ×1.5（ApplyDamageToTarget 读）
 	ExecuteBase->SetStealthAmbushPending(false);
@@ -466,11 +459,21 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 	}
 
 	//D0-3：统一装配入口；变位 OwningAbility 必须在预处理前赋值
-	if (IsValid(VariantForContext)) {
-		VariantForContext->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
+	//变位来源统一归属到当前变位槽（含融合内源）：变位逻辑按 GlyphType 分槽，击杀归因也要记录真实放置槽
+	const EGlyphType VariantSlotType = GetVariantSlotType(SlotType);
+	for (UC_GlyphBase* VariantSource : Routing.VariantSources)
+	{
+		if (IsValid(VariantSource))
+		{
+			VariantSource->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
+			if (VariantSlotType != EGlyphType::None)VariantSource->GlyphType = VariantSlotType;
+		}
 	}
+	//变位槽内的融合包装对象也记录 Ability（执行中移除/替换判定用）
+	if (IsValid(VariantGlyph))VariantGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
+
 	//12 枚：融合主源（ExecuteBase）作为装配基础刻印，保证融合后仍走三级配置表与时间轴
-	FGlyphConfigurationContext RunningContext = BuildRunningContext(ExecuteBase, VariantForContext, SlotType, ExecuteBase->CurrentLevel, ExecuteBase->Affixes);
+	FGlyphConfigurationContext RunningContext = BuildRunningContext(ExecuteBase, Routing.VariantSources, SlotType, ExecuteBase->CurrentLevel, ExecuteBase->Affixes);
 
 	//敌人开发：所有者修正（Boss 按体型调范围 / 伤害 / 冷却；玩家默认不改）
 	if (AC_BaseCharacter* ContextOwner = Cast<AC_BaseCharacter>(GetOwner()))
@@ -478,17 +481,26 @@ bool UC_GlyphInventoryComponent::ActivateSlotGlyph(EGlyphType SlotType, UGamepla
 		ContextOwner->ModifyGlyphRunningContext(SlotType, ExecuteBase, RunningContext);
 	}
 
-	if (IsValid(VariantForContext)) {
-		//变位实例也写入运行配置，供事件类变位（OnHit 等）的工具读取
-		VariantForContext->RunningConfiguration = RunningContext;
+	//变位实例也写入运行配置，供事件类变位（OnHit 等）的工具读取
+	for (UC_GlyphBase* VariantSource : Routing.VariantSources)
+	{
+		if (IsValid(VariantSource))VariantSource->RunningConfiguration = RunningContext;
 	}
 
-	const FString VariantID = IsValid(VariantForContext) ? VariantForContext->GetGlyphID().ToString() : TEXT("None");
+	FString VariantIDList;
+	for (UC_GlyphBase* VariantSource : Routing.VariantSources)
+	{
+		if (!IsValid(VariantSource))continue;
+		if (!VariantIDList.IsEmpty())VariantIDList += TEXT(",");
+		VariantIDList += VariantSource->GetGlyphID().ToString();
+	}
+	if (VariantIDList.IsEmpty())VariantIDList = TEXT("None");
 	UE_LOG(LogGlyph, Verbose, TEXT("ActivateSlotGlyph: Slot=%s Base=%s Variant=%s Execute=%s Default=%s"),
-		*GlyphTypeToString(SlotType), *BaseGlyph->GetGlyphID().ToString(), *VariantID,
+		*GlyphTypeToString(SlotType), *BaseGlyph->GetGlyphID().ToString(), *VariantIDList,
 		*ExecuteBase->GetGlyphID().ToString(), bUsingDefaultGlyph ? TEXT("true") : TEXT("false"));
-	if (IsValid(VariantForContext)) {
-		VariantForContext->PreActivate();
+	for (UC_GlyphBase* VariantSource : Routing.VariantSources)
+	{
+		if (IsValid(VariantSource))VariantSource->PreActivate();
 	}
 
 	BaseGlyph->OwningAbility = MakeWeakObjectPtr<UGameplayAbility>(Ability);
@@ -923,11 +935,10 @@ UC_GlyphBase* UC_GlyphInventoryComponent::FuseGlyphs(UC_GlyphBase* MainGlyph, UC
 	return Fused;
 }
 
-bool UC_GlyphInventoryComponent::SavePreset()
+void UC_GlyphInventoryComponent::CaptureCurrentPreset(FGlyphSlotPreset& OutPreset)
 {
-	//D2-5：再次保存直接覆盖；仅捕获引用，不改变当前槽位
-	Preset = FGlyphSlotPreset();
-	Preset.bSaved = true;
+	OutPreset = FGlyphSlotPreset();
+	OutPreset.bSaved = true;
 
 	const EGlyphType SlotTypes[] = {
 		EGlyphType::AttackBase, EGlyphType::AttackVariant,
@@ -935,13 +946,23 @@ bool UC_GlyphInventoryComponent::SavePreset()
 		EGlyphType::MoveBase, EGlyphType::MoveVariant
 	};
 
-	int32 OccupiedCount = 0;
 	for (EGlyphType SlotType : SlotTypes)
 	{
 		UC_GlyphBase* Content = SlotContent(0, SlotType);
-		FGlyphPresetSlot& Entry = Preset.Slots[static_cast<int32>(SlotType)];
+		FGlyphPresetSlot& Entry = OutPreset.Slots[static_cast<int32>(SlotType)];
 		Entry.Glyph = Content;
 		Entry.bWasOccupied = IsValid(Content);
+	}
+}
+
+bool UC_GlyphInventoryComponent::SavePreset()
+{
+	//D2-5：再次保存直接覆盖；仅捕获引用，不改变当前槽位
+	CaptureCurrentPreset(Preset);
+
+	int32 OccupiedCount = 0;
+	for (const FGlyphPresetSlot& Entry : Preset.Slots)
+	{
 		if (Entry.bWasOccupied)++OccupiedCount;
 	}
 
@@ -990,25 +1011,7 @@ bool UC_GlyphInventoryComponent::ValidatePreset(FString& OutReason) const
 		SeenGlyphs.Add(Glyph);
 	}
 
-	//D2-5：与 SetGlyphType 相同的融合槽位守卫
-	const EGlyphType BaseSlotTypes[] = {
-		EGlyphType::AttackBase, EGlyphType::SkillBase, EGlyphType::MoveBase
-	};
-	for (EGlyphType BaseType : BaseSlotTypes)
-	{
-		const FGlyphPresetSlot& BaseEntry = Preset.Slots[static_cast<int32>(BaseType)];
-		if (!BaseEntry.bWasOccupied)continue;
-		if (!Cast<UC_FusedGlyph>(BaseEntry.Glyph.Get()))continue;
-
-		const EGlyphType VariantType = GetVariantSlotType(BaseType);
-		if (VariantType != EGlyphType::None && Preset.Slots[static_cast<int32>(VariantType)].bWasOccupied)
-		{
-			OutReason = FString::Printf(TEXT("融合刻印 %s 所在功能槽的变位位必须为空"),
-				*BaseEntry.Glyph->GetGlyphID().ToString());
-			return false;
-		}
-	}
-
+	//融合刻印可放本位/变位，也可与同槽另一枚变位共存（不再限制变位位必须为空）
 	return true;
 }
 
@@ -1125,6 +1128,41 @@ bool UC_GlyphInventoryComponent::ApplyPreset(FString& OutReason)
 
 	UE_LOG(LogGlyph, Log, TEXT("Preset applied: Slots=%d ChangedGlyphs=%d Cooldown=%.1fs"),
 		Assignment.Num(), ChangedCount, PresetCooldownSeconds);
+	return true;
+}
+
+bool UC_GlyphInventoryComponent::QuickSwitchPreset(FString& OutReason)
+{
+	OutReason.Reset();
+
+	//尚无预设：按 Q 先把当前搭配保存为瞬切（不切换、不触发冷却）
+	if (!Preset.bSaved)
+	{
+		SavePreset();
+		UE_LOG(LogGlyph, Log, TEXT("QuickSwitch: no saved preset; saved current loadout as preset only"));
+		return true;
+	}
+
+	if (!CanApplyPreset(OutReason))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("QuickSwitch rejected: %s"), *OutReason);
+		return false;
+	}
+
+	//把当前 6 槽写回预设，并应用原预设（当前 ↔ 预设 互换）
+	FGlyphSlotPreset CurrentSnapshot;
+	CaptureCurrentPreset(CurrentSnapshot);
+
+	if (!ApplyPreset(OutReason))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("QuickSwitch failed to apply preset: %s"), *OutReason);
+		return false;
+	}
+
+	Preset = CurrentSnapshot;
+	OnGlyphPresetChanged.Broadcast();
+
+	UE_LOG(LogGlyph, Log, TEXT("QuickSwitch: swapped current loadout with preset (cooldown=%.1fs)"), PresetCooldownSeconds);
 	return true;
 }
 
@@ -1247,19 +1285,36 @@ void UC_GlyphInventoryComponent::ConvertGlyphToResonance(UC_GlyphBase* Glyph, co
 {
 	if (!IsValid(Glyph))return;
 
-	UE_LOG(LogGlyph, Log, TEXT("Glyph converted to resonance: ID=%s Reason=%s"),
-		*Glyph->GetGlyphID().ToString(), Reason);
-
-	//D2-4：只在主动放弃路径计入跨局元进度；测试环境无世界/GameMode 时跳过
-	if (UWorld* World = GetWorld())
+	//融合刻印按主源 + 副源各 +1（与游戏结束结算口径一致；普通刻印记自身 ID）
+	TArray<FName> ResonanceIDs;
+	if (const UC_FusedGlyph* Fused = Cast<UC_FusedGlyph>(Glyph))
 	{
-		if (AC_GameMode* GameMode = Cast<AC_GameMode>(World->GetAuthGameMode()))
-		{
-			GameMode->AddResonance(Glyph->GetGlyphID(), 1);
-		}
+		if (IsValid(Fused->MainGlyph))ResonanceIDs.Add(Fused->MainGlyph->GetGlyphID());
+		if (IsValid(Fused->SecondaryGlyph))ResonanceIDs.Add(Fused->SecondaryGlyph->GetGlyphID());
+	}
+	else
+	{
+		ResonanceIDs.Add(Glyph->GetGlyphID());
 	}
 
-	OnGlyphResonance.Broadcast(Glyph->GetGlyphID(), 1);
+	for (const FName& GlyphID : ResonanceIDs)
+	{
+		if (GlyphID.IsNone())continue;
+
+		UE_LOG(LogGlyph, Log, TEXT("Glyph converted to resonance: ID=%s Reason=%s%s"),
+			*GlyphID.ToString(), Reason, ResonanceIDs.Num() > 1 ? TEXT(" (fused source)") : TEXT(""));
+
+		//D2-4：只在主动放弃路径计入跨局元进度；测试环境无世界/GameMode 时跳过
+		if (UWorld* World = GetWorld())
+		{
+			if (AC_GameMode* GameMode = Cast<AC_GameMode>(World->GetAuthGameMode()))
+			{
+				GameMode->AddResonance(GlyphID, 1);
+			}
+		}
+
+		OnGlyphResonance.Broadcast(GlyphID, 1);
+	}
 }
 
 void UC_GlyphInventoryComponent::ClearPendingAcquisition()
@@ -1614,31 +1669,70 @@ UC_GlyphBase* UC_GlyphInventoryComponent::SlotContent(int Operation, EGlyphType 
 	return Glyph;
 }
 
+UC_GlyphInventoryComponent::FGlyphSlotRouting UC_GlyphInventoryComponent::ResolveSlotRouting(UC_GlyphBase* BaseGlyph, UC_GlyphBase* VariantGlyph) const
+{
+	FGlyphSlotRouting Routing;
+	if (!IsValid(BaseGlyph))return Routing;
+
+	//作为本位：普通本位执行自身；融合本位执行主源（单元1）并绑定副源（单元2）变位
+	if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(BaseGlyph))
+	{
+		if (!IsValid(FusedBase->MainGlyph) || !IsValid(FusedBase->SecondaryGlyph))
+		{
+			return Routing;
+		}
+		Routing.ExecuteBase = FusedBase->MainGlyph;
+		Routing.VariantSources.AddUnique(FusedBase->SecondaryGlyph);
+	}
+	else
+	{
+		Routing.ExecuteBase = BaseGlyph;
+	}
+
+	//变位槽：普通变位提供自身；融合变位依次提供单元1、单元2变位（叠加在本位之上）
+	if (IsValid(VariantGlyph))
+	{
+		if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(VariantGlyph))
+		{
+			if (!IsValid(FusedVariant->MainGlyph) || !IsValid(FusedVariant->SecondaryGlyph))
+			{
+				Routing.ExecuteBase = nullptr;
+				Routing.VariantSources.Reset();
+				return Routing;
+			}
+			Routing.VariantSources.AddUnique(FusedVariant->MainGlyph);
+			Routing.VariantSources.AddUnique(FusedVariant->SecondaryGlyph);
+		}
+		else
+		{
+			Routing.VariantSources.AddUnique(VariantGlyph);
+		}
+	}
+
+	return Routing;
+}
+
+UC_GlyphInventoryComponent::FGlyphSlotRouting UC_GlyphInventoryComponent::ResolveSlotRoutingForSlot(const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot) const
+{
+	if (Slot.Num() < 2)return FGlyphSlotRouting();
+	return ResolveSlotRouting(Slot[0].Get(), Slot[1].Get());
+}
+
 void UC_GlyphInventoryComponent::BindGlyph()
 {
-	//D2-3：融合事件路由
-	//- 融合放本位：主源事件 → 副源变位
-	//- 融合放变位：外部本位事件 → 副源变位
-	auto BindSlot = [](const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot)
+	//事件路由：解析出的执行本位 OnBaseEvent → 全部变位来源的 BaseEventReceived
+	//- 融合本位：单元1事件 → 单元2变位 +（若有）槽位变位
+	//- 融合变位：槽位本位事件 → 单元1变位 + 单元2变位
+	auto BindSlot = [this](const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot)
 	{
-		UC_GlyphBase* Base = Slot[0].Get();
-		UC_GlyphBase* Variant = Slot[1].Get();
-		UC_GlyphBase* EventBase = Base;
-		UC_GlyphBase* EventVariant = Variant;
-
-		if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(Base))
+		const FGlyphSlotRouting Routing = ResolveSlotRoutingForSlot(Slot);
+		if (!IsValid(Routing.ExecuteBase))return;
+		for (UC_GlyphBase* VariantSource : Routing.VariantSources)
 		{
-			EventBase = FusedBase->MainGlyph;
-			EventVariant = FusedBase->SecondaryGlyph;
-		}
-		else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(Variant))
-		{
-			EventVariant = FusedVariant->SecondaryGlyph;
-		}
-
-		if (IsValid(EventBase) && IsValid(EventVariant))
-		{
-			EventBase->OnBaseEvent.AddUObject(EventVariant, &UC_GlyphBase::BaseEventReceived);
+			if (IsValid(VariantSource))
+			{
+				Routing.ExecuteBase->OnBaseEvent.AddUObject(VariantSource, &UC_GlyphBase::BaseEventReceived);
+			}
 		}
 	};
 
@@ -1649,26 +1743,16 @@ void UC_GlyphInventoryComponent::BindGlyph()
 
 void UC_GlyphInventoryComponent::UnbindGlyph()
 {
-	auto UnbindSlot = [](const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot)
+	auto UnbindSlot = [this](const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot)
 	{
-		UC_GlyphBase* Base = Slot[0].Get();
-		UC_GlyphBase* Variant = Slot[1].Get();
-		UC_GlyphBase* EventBase = Base;
-		UC_GlyphBase* EventVariant = Variant;
-
-		if (UC_FusedGlyph* FusedBase = Cast<UC_FusedGlyph>(Base))
+		const FGlyphSlotRouting Routing = ResolveSlotRoutingForSlot(Slot);
+		if (!IsValid(Routing.ExecuteBase))return;
+		for (UC_GlyphBase* VariantSource : Routing.VariantSources)
 		{
-			EventBase = FusedBase->MainGlyph;
-			EventVariant = FusedBase->SecondaryGlyph;
-		}
-		else if (UC_FusedGlyph* FusedVariant = Cast<UC_FusedGlyph>(Variant))
-		{
-			EventVariant = FusedVariant->SecondaryGlyph;
-		}
-
-		if (IsValid(EventBase) && IsValid(EventVariant))
-		{
-			EventBase->OnBaseEvent.RemoveAll(EventVariant);
+			if (IsValid(VariantSource))
+			{
+				Routing.ExecuteBase->OnBaseEvent.RemoveAll(VariantSource);
+			}
 		}
 	};
 

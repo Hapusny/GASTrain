@@ -85,6 +85,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	void SetGlyphType(UC_GlyphBase* TargetGlyph,EGlyphType TargetType);
 
+	//把槽位内容卸下（刻印保留在库容并置为未放置；直放沙盒实例直接丢弃）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
+	void UnequipSlot(EGlyphType SlotType);
+
 	//测试关卡：沙盒直放——直接把一枚刻印放进指定槽位（不经过 8 格库容、不查同 ID 去重；同一刻印可放多格，各格独立实例）
 	//覆盖已有内容；旧刻印正在执行时先 InterruptExecution。返回新实例（失败为 null）
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|TestRange")
@@ -239,6 +243,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Preset")
 	bool ApplyPreset(FString& OutReason);
 
+	//瞬切（Q）：把当前 6 槽写回预设，并应用原预设（当前 ↔ 预设互换）；尚无预设时只保存当前（不触发冷却）
+	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory|Preset")
+	bool QuickSwitchPreset(FString& OutReason);
+
 	UFUNCTION(BlueprintPure, Category = "C|GlyphInventory|Preset")
 	float GetPresetCooldownRemaining() const;
 
@@ -320,6 +328,9 @@ private:
 
 	bool ValidatePreset(FString& OutReason) const;
 
+	//捕获当前 6 个放置位为一份预设快照（不改变槽位）
+	void CaptureCurrentPreset(FGlyphSlotPreset& OutPreset);
+
 	double GetPresetNowSeconds() const;
 
 	//D2-2：局部快照（库容 + 6 槽引用），仅用于重复/满库解决方案，不做通用事务
@@ -359,6 +370,17 @@ private:
 
 	//操作0为查询对应类型槽位内容；操作1为清空对应槽位，返回原先内容；操作2为将槽位置为目标刻印，返回原先内容
 	UC_GlyphBase* SlotContent(int Operation,EGlyphType Type, UC_GlyphBase* TargetGlyph = nullptr);
+
+	//融合路由结果：执行本位的实例 + 变位来源（按 PreProcessContext / 事件绑定顺序）
+	struct FGlyphSlotRouting
+	{
+		UC_GlyphBase* ExecuteBase = nullptr;
+		TArray<UC_GlyphBase*> VariantSources;
+	};
+
+	//融合作为本位：执行单元1本位，副源变位 + 槽位变位；融合作为变位：槽位本位 + 单元1、2变位
+	FGlyphSlotRouting ResolveSlotRouting(UC_GlyphBase* BaseGlyph, UC_GlyphBase* VariantGlyph) const;
+	FGlyphSlotRouting ResolveSlotRoutingForSlot(const TArray<TWeakObjectPtr<UC_GlyphBase>>& Slot) const;
 
 	void BindGlyph();
 

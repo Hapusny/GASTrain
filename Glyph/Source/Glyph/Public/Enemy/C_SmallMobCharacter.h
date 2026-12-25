@@ -40,7 +40,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	//被击杀：自爆囊泡先进入引信，引信走完爆炸后再真正死亡（保留击杀来源）
-	virtual void HandleDeath(UClass* MarkedGlyphClass) override;
+	virtual void HandleDeath(const FGlyphKillSource& KillSource) override;
 
 	//近战 / 远程 / 冲锋 / 自爆
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Mob")
@@ -213,7 +213,8 @@ private:
 	bool bChargeHitPlayer = false;
 
 	//自爆被击杀：记下来源，引信走完后用 Super::HandleDeath 结算
-	UClass* PendingDeathSourceClass = nullptr;
+	//击杀归因（元素/刻印/槽位/位格），引信走完后用于死亡结算
+	FGlyphKillSource PendingKillSource;
 	bool bHasPendingKill = false;
 	bool bExploded = false;
 

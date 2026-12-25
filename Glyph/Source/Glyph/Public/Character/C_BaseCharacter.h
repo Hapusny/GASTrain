@@ -15,6 +15,7 @@ class UAttributeSet;
 class UC_GlyphBase;
 enum class EGlyphType : uint8;
 struct FGlyphConfigurationContext;
+struct FGlyphKillSource;
 
 //12 枚：状态层状态类型（带数值 / 时长 / 载荷的临时状态一律进状态层，§3.6）
 UENUM(BlueprintType)
@@ -88,7 +89,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "C|Ability")
 	TArray<TSubclassOf<UGameplayAbility>>StartupAbilities;
 
-	virtual void HandleDeath(UClass* MarkedGlyphClass);
+	virtual void HandleDeath(const FGlyphKillSource& KillSource);
 
 	//D3：槽位激活前门槛；玩家默认放行，刻印怪可覆写（如 Heal 生命检查）
 	virtual bool CanActivateGlyphSlot(EGlyphType SlotType, const UC_GlyphBase* BaseGlyph);

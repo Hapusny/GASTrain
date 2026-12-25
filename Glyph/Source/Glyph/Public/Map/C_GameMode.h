@@ -20,6 +20,8 @@ class UC_GlyphBase;
 class UC_GlyphInventoryComponent;
 class UGlyphSaveGame;
 
+struct FGlyphKillSource;
+
 //D2-3：顿悟请求/结束；bLayerEnd 区分 Boss 层末与波次中触发
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FEpiphanyRequested, bool, bLayerEnd);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FEpiphanyEnded);
@@ -241,8 +243,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Pheromone")
 	TSubclassOf<AC_Pheromone> PheromoneClass;
 
-	//D1-3：击杀归属；来源刻印元素有效时计入 GameState 账户
-	void AddPheromoneForKill(UClass* SourceGlyphClass);
+	//D1-3：击杀归属；仅小怪波击杀计入 GameState 账户（元素 + 刻印 + 放置槽）
+	void AddPheromoneForKill(const FGlyphKillSource& KillSource);
 
 	//D2-2：重设游戏随机流；Glyph.Seed 使用
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Flow")
@@ -309,6 +311,10 @@ protected:
 	//D1-4：Boss 刻印抽取时，元素对应信息素 >0 的刻印权重倍率
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	float BossSameElementWeightMultiplier = 3.f;
+
+	//击杀归因权重：玩家在该放置槽（槽位+位格）用某刻印造成击杀的次数 → 该槽抽到该刻印的权重 +此倍率 × 次数
+	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
+	float BossSlotKillWeightPerKill = 0.5f;
 
 	//D1-2：是否在 BeginPlay 自动开局
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")

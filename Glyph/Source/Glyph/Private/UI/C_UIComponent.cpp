@@ -9,7 +9,6 @@
 #include "UI/C_GlyphEpiphanyWidget.h"
 #include "UI/C_GlyphInitialPoolWidget.h"
 #include "UI/C_GlyphInventoryWidget.h"
-#include "UI/C_GlyphPresetWidget.h"
 #include "UI/C_RunResultWidget.h"
 #include "UI/C_StartScreenWidget.h"
 #include "UI/C_TestRangeWidget.h"
@@ -49,8 +48,8 @@ UC_UIComponent::UC_UIComponent()
 	InitialPoolWidgetClass = UC_GlyphInitialPoolWidget::StaticClass();
 	CodexWidgetClass = UC_GlyphCodexWidget::StaticClass();
 
-	//D2-5：预设面板
-	PresetWidgetClass = UC_GlyphPresetWidget::StaticClass();
+	//D2-5：库存/瞬切面板改为纯 C++ 控件树（原可覆盖 BP 的 GlyphInventoryWidgetClass 被 C++ 默认接管）
+	GlyphInventoryWidgetClass = UC_GlyphInventoryWidget::StaticClass();
 
 	//D2-6：详情面板
 	DetailWidgetClass = UC_GlyphDetailWidget::StaticClass();
@@ -78,11 +77,9 @@ void UC_UIComponent::BeginPlay()
 		if (IsValid(CombatHUDWidget))CombatHUDWidget->AddToViewport(-10);
 	}
 
-	//绑定库存事件（包含 D2-2 获取流程）
+	//绑定库存事件（包含 D2-2 获取流程）；库存/槽位变化由库存面板自己订阅
 	if (UC_GlyphInventoryComponent* Inventory = Character->GlyphInventoryComponent)
 	{
-		Inventory->OnGlyphInventoryChange.AddDynamic(this, &ThisClass::OnGlyphInventoryChanged);
-		Inventory->OnGlyphTypeChange.AddDynamic(this, &ThisClass::OnGlyphTypeChanged);
 		Inventory->OnGlyphAcquirePending.AddDynamic(this, &ThisClass::ShowAcquisitionDialog);
 		Inventory->OnGlyphAcquireResolved.AddDynamic(this, &ThisClass::HideAcquisitionDialog);
 		Inventory->OnGlyphAcquired.AddDynamic(this, &ThisClass::HandleGlyphAcquired);
@@ -142,9 +139,16 @@ void UC_UIComponent::BeginPlay()
 	//流程控制：开始界面/结算阶段先折叠 HUD
 	UpdateHUDVisibility();
 
-	//创建库存控件
-	if (!GlyphInventoryWidgetClass || !IsValid(PlayerController))return;
-	GlyphInventoryWidget = CreateWidget<UC_GlyphInventoryWidget>(PlayerController, GlyphInventoryWidgetClass);
+	//创建库存控件（Merge/QuickSwitch：默认用原生 C++ 控件树，忽略 BP 里旧的 BP_C_GlyphInventoryWidget 类覆盖）
+	if (!IsValid(PlayerController))return;
+	UClass* InventoryWidgetClass = (bUseCppGlyphInventoryWidget || !GlyphInventoryWidgetClass)
+		? UC_GlyphInventoryWidget::StaticClass()
+		: GlyphInventoryWidgetClass.Get();
+	GlyphInventoryWidget = CreateWidget<UC_GlyphInventoryWidget>(PlayerController, InventoryWidgetClass);
+	if (IsValid(GlyphInventoryWidget) && IsValid(Character->GlyphInventoryComponent))
+	{
+		GlyphInventoryWidget->SetInventory(Character->GlyphInventoryComponent);
+	}
 }
 
 void UC_UIComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -634,9 +638,8 @@ void UC_UIComponent::RestoreGameplayInput()
 bool UC_UIComponent::GetWidgetState()
 {
 	const bool bInventoryOpen = IsValid(GlyphInventoryWidget) && GlyphInventoryWidget->IsInViewport();
-	const bool bPresetOpen = IsValid(PresetWidget) && PresetWidget->IsInViewport();
 	const bool bDetailOpen = IsValid(DetailWidget) && DetailWidget->IsInViewport();
-	return bInventoryOpen || bPresetOpen || bDetailOpen;
+	return bInventoryOpen || bDetailOpen;
 }
 
 void UC_UIComponent::ShowWidget()
@@ -646,28 +649,17 @@ void UC_UIComponent::ShowWidget()
 		? Cast<APlayerController>(Character->GetController())
 		: nullptr;
 
-	if (IsValid(GlyphInventoryWidget) && !GlyphInventoryWidget->IsInViewport())
+	if (IsValid(GlyphInventoryWidget))
 	{
-		GlyphInventoryWidget->AddToViewport();
+		if (!GlyphInventoryWidget->IsInViewport())
+		{
+			GlyphInventoryWidget->AddToViewport();
+		}
+		GlyphInventoryWidget->SetInventory(Character ? Character->GlyphInventoryComponent : nullptr);
+		GlyphInventoryWidget->Refresh();
 	}
 
 	if (!IsValid(PlayerController) || !IsValid(Character))return;
-
-	//D2-5：预设面板与库存菜单同开同关
-	if (PresetWidgetClass)
-	{
-		if (!IsValid(PresetWidget))
-		{
-			PresetWidget = CreateWidget<UC_GlyphPresetWidget>(PlayerController, PresetWidgetClass);
-		}
-
-		if (IsValid(PresetWidget))
-		{
-			PresetWidget->SetInventory(Character->GlyphInventoryComponent);
-			if (!PresetWidget->IsInViewport())PresetWidget->AddToViewport(1);
-			PresetWidget->Refresh();
-		}
-	}
 
 	//D2-6：详情面板与库存菜单同开同关
 	if (DetailWidgetClass)
@@ -693,11 +685,6 @@ void UC_UIComponent::CloseWidget()
 		GlyphInventoryWidget->RemoveFromParent();
 	}
 
-	if (IsValid(PresetWidget) && PresetWidget->IsInViewport())
-	{
-		PresetWidget->RemoveFromParent();
-	}
-
 	if (IsValid(DetailWidget) && DetailWidget->IsInViewport())
 	{
 		DetailWidget->RemoveFromParent();
@@ -706,19 +693,6 @@ void UC_UIComponent::CloseWidget()
 
 void UC_UIComponent::SetMenuSidePanelsVisible(bool bVisible)
 {
-	if (IsValid(PresetWidget))
-	{
-		if (bVisible && !PresetWidget->IsInViewport())
-		{
-			PresetWidget->AddToViewport(1);
-			PresetWidget->Refresh();
-		}
-		else if (!bVisible && PresetWidget->IsInViewport())
-		{
-			PresetWidget->RemoveFromParent();
-		}
-	}
-
 	if (IsValid(DetailWidget))
 	{
 		if (bVisible && !DetailWidget->IsInViewport())
@@ -733,16 +707,12 @@ void UC_UIComponent::SetMenuSidePanelsVisible(bool bVisible)
 	}
 }
 
-void UC_UIComponent::OnGlyphInventoryChanged(bool bAdded, FName GlyphName)
+void UC_UIComponent::ShowNotice(const FString& Message, float Duration)
 {
-	if (!GlyphInventoryWidget)return;
-	GlyphInventoryWidget->GlyphInventoryChanged(bAdded, GlyphName);
-}
-
-void UC_UIComponent::OnGlyphTypeChanged(EGlyphType NewType, FName GlyphName,EGlyphType OldType)
-{
-	if (!GlyphInventoryWidget)return;
-	GlyphInventoryWidget->GlyphTypeChanged(NewType, GlyphName,OldType);
+	if (IsValid(CombatHUDWidget))
+	{
+		CombatHUDWidget->ShowNotice(Message, Duration);
+	}
 }
 
 void UC_UIComponent::ShowAcquisitionDialog()

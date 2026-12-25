@@ -15,6 +15,7 @@ namespace
 		TEXT("/Game/Game/Glyph/EmberShard/BP_C_G_EmberShard.BP_C_G_EmberShard_C"),
 		TEXT("/Game/Game/Glyph/Dewdrop/BP_C_G_Dewdrop.BP_C_G_Dewdrop_C"),
 		TEXT("/Game/Game/Glyph/Slab/BP_C_G_Slab.BP_C_G_Slab_C"),
+		TEXT("/Game/Game/Glyph/Zephyr/BP_C_G_Zephyr.BP_C_G_Zephyr_C"),
 	};
 
 	UClass* LoadFusionGlyphClass(int32 Index)
@@ -127,52 +128,68 @@ bool FGlyphFusionResultTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphFusionSlotGuardTest, "Glyph.Fusion.SlotGuards", EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphFusionSlotCoexistenceTest, "Glyph.Fusion.SlotCoexistence", EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::EngineFilter)
 
-bool FGlyphFusionSlotGuardTest::RunTest(const FString& Parameters)
+bool FGlyphFusionSlotCoexistenceTest::RunTest(const FString& Parameters)
 {
 	UClass* FireScarClass = LoadFusionGlyphClass(0);
 	UClass* EmberShardClass = LoadFusionGlyphClass(1);
 	UClass* DewdropClass = LoadFusionGlyphClass(2);
 	UClass* SlabClass = LoadFusionGlyphClass(3);
+	UClass* ZephyrClass = LoadFusionGlyphClass(4);
 	if (!TestTrue(TEXT("glyph classes loaded"),
-		IsValid(FireScarClass) && IsValid(EmberShardClass) && IsValid(DewdropClass) && IsValid(SlabClass)))
+		IsValid(FireScarClass) && IsValid(EmberShardClass) && IsValid(DewdropClass)
+		&& IsValid(SlabClass) && IsValid(ZephyrClass)))
 	{
 		return false;
 	}
 
 	UC_GlyphInventoryComponent* Inventory = MakeFusionInventory();
-	UC_GlyphBase* MainGlyph = Inventory->AddGlyph(FireScarClass);
-	UC_GlyphBase* SecondaryGlyph = Inventory->AddGlyph(EmberShardClass);
-	UC_GlyphBase* VariantGlyph = Inventory->AddGlyph(DewdropClass);
+	UC_GlyphBase* FireScar = Inventory->AddGlyph(FireScarClass);
+	UC_GlyphBase* EmberShard = Inventory->AddGlyph(EmberShardClass);
+	UC_GlyphBase* Dewdrop = Inventory->AddGlyph(DewdropClass);
+	UC_GlyphBase* Slab = Inventory->AddGlyph(SlabClass);
+	UC_GlyphBase* Zephyr = Inventory->AddGlyph(ZephyrClass);
 	if (!TestTrue(TEXT("glyphs added"),
-		IsValid(MainGlyph) && IsValid(SecondaryGlyph) && IsValid(VariantGlyph)))
+		IsValid(FireScar) && IsValid(EmberShard) && IsValid(Dewdrop) && IsValid(Slab) && IsValid(Zephyr)))
 	{
 		return false;
 	}
 
-	Inventory->UpgradeGlyph(MainGlyph);
-	Inventory->UpgradeGlyph(SecondaryGlyph);
-	UC_GlyphBase* FusedGlyph = Inventory->FuseGlyphs(MainGlyph, SecondaryGlyph);
-	if (!TestTrue(TEXT("fused glyph created"), IsValid(FusedGlyph)))return false;
+	//融合对象可放本位/变位，也可与同槽另一枚刻印共存
+	UC_GlyphBase* Fused1 = Inventory->FuseGlyphs(FireScar, EmberShard);
+	UC_GlyphBase* Fused2 = Inventory->FuseGlyphs(Dewdrop, Slab);
+	if (!TestTrue(TEXT("two fused glyphs created"), IsValid(Fused1) && IsValid(Fused2)))return false;
 
-	//变位槽已占用时，融合对象不能放本位
-	Inventory->SetGlyphType(VariantGlyph, EGlyphType::AttackVariant);
-	TestTrue(TEXT("variant glyph placed"), Inventory->GetSlotContent(EGlyphType::AttackVariant) == VariantGlyph);
-	Inventory->SetGlyphType(FusedGlyph, EGlyphType::AttackBase);
-	TestTrue(TEXT("fused rejected while variant slot occupied"), FusedGlyph->GlyphType == EGlyphType::None);
-	TestNull(TEXT("fused base slot not filled"), Inventory->GetSlotContent(EGlyphType::AttackBase));
+	//显示名：两个刻印名字拼接（中文名）；GlyphID 仍是合成 ID
+	TestTrue(TEXT("fused display name concatenated"), Fused1->GetDisplayName() == TEXT("火痕+燃屑"));
+	TestTrue(TEXT("fused ID unchanged"), Fused1->GetGlyphID() == FName(TEXT("FireScar+EmberShard")));
 
-	//本位为融合时，变位槽不能再放入
-	Inventory->RemoveGlyph(VariantGlyph);
-	Inventory->SetGlyphType(FusedGlyph, EGlyphType::AttackBase);
-	TestTrue(TEXT("fused placed in base"), Inventory->GetSlotContent(EGlyphType::AttackBase) == FusedGlyph);
+	//融合放本位 + 普通刻印放变位：允许（不再要求变位位为空）
+	Inventory->SetGlyphType(Zephyr, EGlyphType::AttackVariant);
+	TestTrue(TEXT("variant placed"), Inventory->GetSlotContent(EGlyphType::AttackVariant) == Zephyr);
+	Inventory->SetGlyphType(Fused1, EGlyphType::AttackBase);
+	TestTrue(TEXT("fused base accepted beside occupied variant"), Inventory->GetSlotContent(EGlyphType::AttackBase) == Fused1);
+	TestTrue(TEXT("variant stays in slot"), Inventory->GetSlotContent(EGlyphType::AttackVariant) == Zephyr);
 
-	UC_GlyphBase* LateVariant = Inventory->AddGlyph(SlabClass);
-	TestTrue(TEXT("late variant added"), IsValid(LateVariant));
-	Inventory->SetGlyphType(LateVariant, EGlyphType::AttackVariant);
-	TestTrue(TEXT("variant rejected beside fused base"), LateVariant->GlyphType == EGlyphType::None);
-	TestNull(TEXT("variant slot stays empty"), Inventory->GetSlotContent(EGlyphType::AttackVariant));
+	//融合放变位 + 融合放本位（同时）：允许
+	Inventory->SetGlyphType(Fused2, EGlyphType::AttackVariant);
+	TestTrue(TEXT("fused variant replaces normal variant"), Inventory->GetSlotContent(EGlyphType::AttackVariant) == Fused2);
+	TestTrue(TEXT("fused base still placed"), Inventory->GetSlotContent(EGlyphType::AttackBase) == Fused1);
+	TestTrue(TEXT("displaced glyph becomes unplaced"), Zephyr->GlyphType == EGlyphType::None);
+
+	//普通本位 + 融合变位
+	Inventory->SetGlyphType(Fused2, EGlyphType::MoveVariant);
+	Inventory->SetGlyphType(Zephyr, EGlyphType::MoveBase);
+	TestTrue(TEXT("normal base placed"), Inventory->GetSlotContent(EGlyphType::MoveBase) == Zephyr);
+	TestTrue(TEXT("fused variant placed"), Inventory->GetSlotContent(EGlyphType::MoveVariant) == Fused2);
+	TestTrue(TEXT("attack slots untouched"), Inventory->GetSlotContent(EGlyphType::AttackBase) == Fused1);
+
+	//卸下：槽位清空，刻印保留在库容并回到未放置
+	Inventory->UnequipSlot(EGlyphType::MoveBase);
+	TestNull(TEXT("move base unequipped"), Inventory->GetSlotContent(EGlyphType::MoveBase));
+	TestTrue(TEXT("glyph still in inventory"), Zephyr->GlyphType == EGlyphType::None);
+	TestTrue(TEXT("inventory count unchanged"), Inventory->GetGlyphCount() == 3);
 
 	return true;
 }

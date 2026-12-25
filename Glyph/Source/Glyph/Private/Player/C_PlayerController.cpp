@@ -6,7 +6,9 @@
 #include "EnhancedInputComponent.h"
 #include "AbilitySystemComponent.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "GlyphLog.h"
 #include "Ability/C_Tags.h"
+#include "InputCoreTypes.h"
 #include "Player/C_PlayerCharacter.h"
 #include "UI/C_UIComponent.h"
 #include "Map/C_GameMode.h"
@@ -37,6 +39,54 @@ void AC_PlayerController::SetupInputComponent()
 	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Started, this, &ThisClass::OnMovePressed);
 	EnhancedInputComponent->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::OnMoveReleased);
 	EnhancedInputComponent->BindAction(MenuAction, ETriggerEvent::Started, this, &ThisClass::Menu);
+}
+
+void AC_PlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+
+	//瞬切 Q：键位轮询（与 Shift 冲刺一致，不需要新增 Enhanced Input 资产），按下沿触发一次
+	const bool bQDown = IsInputKeyDown(EKeys::Q);
+	if (bQDown && !bQuickSwitchKeyWasDown)
+	{
+		HandleQuickSwitch();
+	}
+	bQuickSwitchKeyWasDown = bQDown;
+}
+
+void AC_PlayerController::HandleQuickSwitch()
+{
+	//开始/死亡/通关阶段、库存菜单或测试关卡编辑模式打开、暂停（模态弹窗）时不响应
+	if (IsGameplayInputBlocked() || bLookingMenu)return;
+	if (UGameplayStatics::IsGamePaused(this))return;
+	if (Cast<AC_TestRangeGameMode>(UGameplayStatics::GetGameMode(this)))return;
+
+	AC_PlayerCharacter* PlayerCharacter = Cast<AC_PlayerCharacter>(GetPawn());
+	if (!IsValid(PlayerCharacter))return;
+	UC_GlyphInventoryComponent* GIC = PlayerCharacter->GlyphInventoryComponent;
+	if (!IsValid(GIC))return;
+
+	const bool bHadPreset = GIC->HasSavedPreset();
+	FString Reason;
+	const bool bSwitched = GIC->QuickSwitchPreset(Reason);
+
+	FString Notice;
+	if (bSwitched)
+	{
+		Notice = bHadPreset
+			? TEXT("瞬切：当前搭配与预设已互换（5 秒冷却）")
+			: TEXT("已保存当前搭配为瞬切（再按 Q 切换）");
+	}
+	else
+	{
+		Notice = FString::Printf(TEXT("瞬切失败：%s"), *Reason);
+	}
+
+	UE_LOG(LogGlyph, Log, TEXT("QuickSwitch (Q): %s"), *Notice);
+	if (UC_UIComponent* UIComponent = PlayerCharacter->UIComponent)
+	{
+		UIComponent->ShowNotice(Notice);
+	}
 }
 
 void AC_PlayerController::Walk(const FInputActionValue& Value)

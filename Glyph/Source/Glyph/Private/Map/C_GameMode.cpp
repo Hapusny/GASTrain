@@ -44,6 +44,20 @@ namespace
 		return IsValid(AttributeEnum) ? AttributeEnum->GetNameStringByValue(static_cast<int64>(Attribute)) : TEXT("Unknown");
 	}
 
+	FString GetPlacementSlotName(EGlyphType SlotType)
+	{
+		switch (SlotType)
+		{
+		case EGlyphType::AttackBase:    return TEXT("AttackBase");
+		case EGlyphType::AttackVariant: return TEXT("AttackVariant");
+		case EGlyphType::SkillBase:     return TEXT("SkillBase");
+		case EGlyphType::SkillVariant:  return TEXT("SkillVariant");
+		case EGlyphType::MoveBase:      return TEXT("MoveBase");
+		case EGlyphType::MoveVariant:   return TEXT("MoveVariant");
+		default:                        return TEXT("None");
+		}
+	}
+
 	FString GetBossSizeName(EBossSize Size)
 	{
 		const UEnum* SizeEnum = StaticEnum<EBossSize>();
@@ -1137,6 +1151,18 @@ void AC_GameMode::EnterPhase(EGamePhase NewPhase)
         ResetWaveTracking();
         bWaveFinishedBroadcast = false;
         ApplyLayerEnvironment();
+        //信息素为层内账户：进入新层时清空（每层从零开始累积；Boss 击杀也不计入）
+        if (UWorld* LayerWorld = GetWorld())
+        {
+            if (AC_GameState* FlowGameState = Cast<AC_GameState>(LayerWorld->GetGameState()))
+            {
+                if (FlowGameState->GetPheromoneTotal() > 0.f)
+                {
+                    UE_LOG(LogGlyph, Log, TEXT("LayerStart: clearing leftover pheromone (Total=%.2f)"), FlowGameState->GetPheromoneTotal());
+                    FlowGameState->ClearPheromone();
+                }
+            }
+        }
         UE_LOG(LogGlyph, Log, TEXT("LayerStart: Layer=%d/%d"), CurrentLayer, GetLayerCount());
         //流程控制：第 1 层等待初始刻印选择，确认后由 HandleInitialPoolResolved 进入 Equip（5s 装配）
         if (CurrentLayer == 1 && !bInitialPoolSelectionCompleted)
@@ -1527,13 +1553,49 @@ void AC_GameMode::SpawnBoss()
 
     for (EGlyphType SlotType : SlotTypes)
     {
-        TSubclassOf<UC_GlyphBase> GlyphClass = DrawWeightedGlyph(DrawPool, RandomStream);
+        //放置槽加权：玩家用某刻印在「此槽位+位格」造成击杀越多，Boss 该槽抽到该刻印的权重越高
+        //（例：连烽在普攻变位击杀 N 次 → Boss 的普攻变位抽到连烽权重 ×(1 + 0.5×N)）
+        TMap<TSubclassOf<UC_GlyphBase>, float> SlotDrawPool;
+        FString SlotBoostLog;
+        for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : DrawPool)
+        {
+            if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
+
+            const UC_GlyphBase* GlyphDefault = Pair.Key->GetDefaultObject<UC_GlyphBase>();
+            const FName GlyphID = IsValid(GlyphDefault) ? GlyphDefault->GetGlyphID() : FName();
+            const int32 SlotKills = AbsorbedPheromone.GetKillCount(SlotType, GlyphID);
+            const float SlotWeight = Pair.Value * (1.f + FMath::Max(0.f, BossSlotKillWeightPerKill) * SlotKills);
+            SlotDrawPool.Add(Pair.Key, SlotWeight);
+
+            if (SlotKills > 0)
+            {
+                const FString Entry = FString::Printf(TEXT("%s x%d(%.2f->%.2f)"), *GlyphID.ToString(), SlotKills, Pair.Value, SlotWeight);
+                SlotBoostLog += SlotBoostLog.IsEmpty() ? Entry : TEXT(", ") + Entry;
+            }
+        }
+        if (!SlotBoostLog.IsEmpty())
+        {
+            UE_LOG(LogGlyph, Log, TEXT("Boss slot boost: Slot=%s [%s]"), *GetPlacementSlotName(SlotType), *SlotBoostLog);
+        }
+
+        TSubclassOf<UC_GlyphBase> GlyphClass = DrawWeightedGlyph(SlotDrawPool, RandomStream);
         if (!IsValid(GlyphClass.Get()))
         {
             UE_LOG(LogGlyph, Warning, TEXT("BossWave: draw pool exhausted before slot %d; remaining slots left empty"),
                 static_cast<int32>(SlotType));
             break;
         }
+
+        //同池无放回：从基础池移除已抽中的刻印
+        const float BaseWeight = DrawPool.FindRef(GlyphClass);
+        DrawPool.Remove(GlyphClass);
+
+        const UC_GlyphBase* ChosenDefault = GlyphClass->GetDefaultObject<UC_GlyphBase>();
+        const FName ChosenID = IsValid(ChosenDefault) ? ChosenDefault->GetGlyphID() : FName();
+        const int32 ChosenSlotKills = AbsorbedPheromone.GetKillCount(SlotType, ChosenID);
+        const float ChosenWeight = BaseWeight * (1.f + FMath::Max(0.f, BossSlotKillWeightPerKill) * ChosenSlotKills);
+        UE_LOG(LogGlyph, Log, TEXT("Boss slot draw: Slot=%s Glyph=%s SlotKills=%d BaseWeight=%.2f BoostedWeight=%.2f"),
+            *GetPlacementSlotName(SlotType), *ChosenID.ToString(), ChosenSlotKills, BaseWeight, ChosenWeight);
 
         FGlyphSlotAssignment& Assignment = Assignments.AddDefaulted_GetRef();
         Assignment.GlyphClass = GlyphClass;
@@ -2157,20 +2219,35 @@ AC_EnemyCharacter* AC_GameMode::SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorC
     return Actor;
 }
 
-void AC_GameMode::AddPheromoneForKill(UClass* SourceGlyphClass)
+void AC_GameMode::AddPheromoneForKill(const FGlyphKillSource& KillSource)
 {
-    if (!IsValid(SourceGlyphClass) || !SourceGlyphClass->IsChildOf(UC_GlyphBase::StaticClass()))
+    //信息素只统计小怪波击杀：Boss 击杀不计（每层从零开始，LayerStart 也会清空残留）
+    if (CurrentPhase != EGamePhase::MobWave)
+    {
+        UE_LOG(LogGlyph, Verbose, TEXT("Pheromone not counted: kill outside MobWave (Phase=%s)"), *GetPhaseName(CurrentPhase));
+        return;
+    }
+
+    if (!IsValid(KillSource.GlyphClass) || !KillSource.GlyphClass->IsChildOf(UC_GlyphBase::StaticClass()))
     {
         UE_LOG(LogGlyph, Verbose, TEXT("Pheromone not counted: kill has no glyph source"));
         return;
     }
 
-    const UC_GlyphBase* SourceDefault = SourceGlyphClass->GetDefaultObject<UC_GlyphBase>();
-    const EGlyphAttribute Attribute = IsValid(SourceDefault) ? SourceDefault->GlyphAttribute : EGlyphAttribute::None;
+    const UC_GlyphBase* SourceDefault = KillSource.GlyphClass->GetDefaultObject<UC_GlyphBase>();
+    const EGlyphAttribute Attribute = KillSource.Attribute != EGlyphAttribute::None
+        ? KillSource.Attribute
+        : (IsValid(SourceDefault) ? SourceDefault->GlyphAttribute : EGlyphAttribute::None);
     if (Attribute == EGlyphAttribute::None)
     {
-        UE_LOG(LogGlyph, Verbose, TEXT("Pheromone not counted: source %s has no element"), *GetNameSafe(SourceGlyphClass));
+        UE_LOG(LogGlyph, Verbose, TEXT("Pheromone not counted: source %s has no element"), *GetNameSafe(KillSource.GlyphClass));
         return;
+    }
+
+    FName GlyphID = KillSource.GlyphID;
+    if (GlyphID.IsNone())
+    {
+        GlyphID = IsValid(SourceDefault) ? SourceDefault->GetGlyphID() : FName();
     }
 
     UWorld* World = GetWorld();
@@ -2181,9 +2258,8 @@ void AC_GameMode::AddPheromoneForKill(UClass* SourceGlyphClass)
         return;
     }
 
-    GS->AddPheromone(Attribute, PheromonePerKill);
-    UE_LOG(LogGlyph, Log, TEXT("Pheromone from kill: Element=%s Amount=%.2f Total=%.2f"),
-        *GetAttributeName(Attribute), PheromonePerKill, GS->GetPheromoneTotal());
+    //元素累计 + 击杀归因（刻印/槽位/位格）
+    GS->AddPheromoneKill(Attribute, GlyphID, KillSource.PlacementSlot, PheromonePerKill);
 }
 
 void AC_GameMode::AbsorbPheromoneForBoss()
@@ -2203,6 +2279,13 @@ void AC_GameMode::AbsorbPheromoneForBoss()
     for (const TPair<EGlyphAttribute, float>& Pair : AbsorbedPheromone.Amounts)
     {
         UE_LOG(LogGlyph, Log, TEXT("  Boss pheromone %s = %.2f"), *GetAttributeName(Pair.Key), Pair.Value);
+    }
+
+    //击杀归因记录（元素 / 刻印 / 放置槽：槽位+位格）
+    for (const FPheromoneKillRecord& Record : AbsorbedPheromone.KillRecords)
+    {
+        UE_LOG(LogGlyph, Log, TEXT("  Boss pheromone kill record: Element=%s Glyph=%s Slot=%s Count=%d"),
+            *GetAttributeName(Record.Attribute), *Record.GlyphID.ToString(), *GetPlacementSlotName(Record.SlotType), Record.Count);
     }
 }
 

@@ -39,6 +39,16 @@ enum class EGlyphType : uint8
 	MoveVariant
 };
 
+//击杀归因：造成击杀的刻印 + 伤害元素属性 + 放置槽（槽位+位格）
+//信息素记录与 Boss 生成（元素抗性 / 各放置槽刻印权重）使用
+struct GLYPH_API FGlyphKillSource
+{
+	UClass* GlyphClass = nullptr;
+	FName GlyphID;
+	EGlyphAttribute Attribute = EGlyphAttribute::None;
+	EGlyphType PlacementSlot = EGlyphType::None; // AttackBase..MoveVariant；None = 未归因
+};
+
 UENUM(BlueprintType)
 enum class EBaseEventType : uint8
 {
@@ -485,6 +495,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|Glyph")
 	FName GetGlyphID() const;
 
+	//显示名：普通刻印查内置中文名表（回退 GlyphID）；融合刻印 = 主源显示名 + "+" + 副源显示名
+	UFUNCTION(BlueprintPure, Category = "C|Glyph")
+	FString GetDisplayName() const;
+
 	UPROPERTY(BlueprintReadOnly, Category = "C|Ability")
 	TWeakObjectPtr<UGameplayAbility>OwningAbility;
 
@@ -547,6 +561,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "C|Tool|Damage")
 	float ApplyDamageToTarget(AActor* Target, float Damage,EGlyphAttribute Attribute,TSubclassOf<UGameplayEffect> DamageEffect, UObject* OptionalParticleSystem = nullptr);
+
+	//近战吸血：本次执行配置的 BaseTags 含 Tags.AI.Melee（近战攻击）时，玩家方按实际伤害的此比例回复生命
+	static constexpr float MeleeLifestealRatio = 0.15f;
+
+	//当前执行是否近战（按 RunningConfiguration.BaseTags 的 Tags.AI.Melee 判定）
+	UFUNCTION(BlueprintPure, Category = "C|Glyph")
+	bool IsMeleeExecution() const;
 
 	//隐身突袭标记（露珠 L3）：破隐的那次施放在本刻印上记录，首次伤害 ×1.5 后清除；下次激活本刻印时重置
 	void SetStealthAmbushPending(bool bPending) { bStealthAmbushPending = bPending; }
@@ -840,6 +861,15 @@ private:
 };
 
 //唯一装配入口。顺序：基础配置 → 等级缩放 → 词条 → 变位预处理 → 钳制（蓄力结算在运行时另接）。
+//融合路由后变位来源可以有多个（如融合本位 + 槽位变位，融合变位的主/副源），按数组顺序依次预处理。
+GLYPH_API FGlyphConfigurationContext BuildRunningContext(
+	const UC_GlyphBase* BaseGlyph,
+	const TArray<UC_GlyphBase*>& VariantGlyphs,
+	EGlyphType SlotType,
+	int32 Level,
+	const TArray<FGlyphAffix>& Affixes);
+
+//单变位兼容入口（内部转调多变位重载）
 GLYPH_API FGlyphConfigurationContext BuildRunningContext(
 	const UC_GlyphBase* BaseGlyph,
 	const UC_GlyphBase* VariantGlyph,

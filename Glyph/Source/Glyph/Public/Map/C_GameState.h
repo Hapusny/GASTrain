@@ -33,6 +33,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|Pheromone")
 	void AddPheromone(EGlyphAttribute Attribute, float Amount);
 
+	//击杀归因：元素累计 + 刻印 / 放置槽（槽位+位格）记录；Boss 抗性与各槽刻印权重使用
+	//Amount = 单次击杀权重，KillCount = 击杀次数（默认 1）
+	UFUNCTION(BlueprintCallable, Category = "C|Pheromone")
+	void AddPheromoneKill(EGlyphAttribute Attribute, FName GlyphID, EGlyphType SlotType, float Amount, int32 KillCount = 1);
+
 	//D1-3：返回快照并清零；Boss 波开始时调用
 	UFUNCTION(BlueprintCallable, Category = "C|Pheromone")
 	FPheromoneData AbsorbPheromone();

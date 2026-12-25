@@ -35,6 +35,12 @@ namespace
 	}
 }
 
+UC_GlyphChoiceButton::UC_GlyphChoiceButton()
+{
+	//不可被键盘聚焦：避免点击后被 Slate 焦点导航吃掉 Tab（库存菜单用 Tab 关闭、测试关卡用 Tab 退出编辑）
+	InitIsFocusable(false);
+}
+
 void UC_GlyphChoiceButton::HandleClicked()
 {
 	OnChoiceClicked.Broadcast(ChoiceIndex);

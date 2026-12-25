@@ -176,17 +176,17 @@ void AC_SmallMobCharacter::Tick(float DeltaSeconds)
 	}
 }
 
-void AC_SmallMobCharacter::HandleDeath(UClass* MarkedGlyphClass)
+void AC_SmallMobCharacter::HandleDeath(const FGlyphKillSource& KillSource)
 {
-	//自爆囊泡：被击杀也要先走完引信再爆炸（保留击杀来源，爆炸后真正死亡）
+	//自爆囊泡：被击杀也要先走完引信再爆炸（保留击杀归因，爆炸后真正死亡）
 	if (AttackMode == ESmallMobAttackMode::Bomber && bExplodeOnKilled && !bExploded)
 	{
-		PendingDeathSourceClass = MarkedGlyphClass;
+		PendingKillSource = KillSource;
 		bHasPendingKill = true;
 		EnterFuse();
 		return;
 	}
-	Super::HandleDeath(MarkedGlyphClass);
+	Super::HandleDeath(KillSource);
 }
 
 void AC_SmallMobCharacter::EnterState(EMobState NewState, float Duration)
@@ -489,10 +489,10 @@ void AC_SmallMobCharacter::Explode()
 		*GetNameSafe(this), ExplodeRadius, AttackDamage, bHasPendingKill ? 1 : 0);
 
 	const bool bWasKilled = bHasPendingKill;
-	UClass* KillSource = PendingDeathSourceClass;
+	const FGlyphKillSource KillSource = bHasPendingKill ? PendingKillSource : FGlyphKillSource();
 	bExploded = true;
-	//走统一死亡流程：被击杀 → 带击杀来源计入信息素；自爆 → 无来源
-	Super::HandleDeath(bWasKilled ? KillSource : nullptr);
+	//走统一死亡流程：被击杀 → 带击杀归因计入信息素；自爆 → 无来源
+	Super::HandleDeath(KillSource);
 }
 
 FVector AC_SmallMobCharacter::ComputeSeparation() const

@@ -173,7 +173,7 @@ void AC_PlayerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void AC_PlayerCharacter::HandleDeath(UClass* MarkedGlyphClass)
+void AC_PlayerCharacter::HandleDeath(const FGlyphKillSource& KillSource)
 {
 	if (bIsDead)return;
 	bIsDead = true;
@@ -181,10 +181,10 @@ void AC_PlayerCharacter::HandleDeath(UClass* MarkedGlyphClass)
 	//死亡停掉冲刺并移除移速修饰
 	SetSprintingState(false);
 
-	Super::HandleDeath(MarkedGlyphClass);
+	Super::HandleDeath(KillSource);
 
 	UE_LOG(LogGlyph, Log, TEXT("%s player died: Source=%s"),
-		*GetNameSafe(this), *GetNameSafe(MarkedGlyphClass));
+		*GetNameSafe(this), *GetNameSafe(KillSource.GlyphClass));
 
 	//D1-7：结束蓄力并取消进行中的玩家能力，死亡后不再响应操作
 	if (IsValid(GlyphInventoryComponent))GlyphInventoryComponent->EndRunningCharge();

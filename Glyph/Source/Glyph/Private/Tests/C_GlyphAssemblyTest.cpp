@@ -153,4 +153,28 @@ bool FGlyphAssemblyClampTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphAssemblyMultiVariantTest, "Glyph.Assembly.MultipleVariants", EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FGlyphAssemblyMultiVariantTest::RunTest(const FString& Parameters)
+{
+	UC_GlyphBase* Glyph = MakeTestGlyph();
+	UC_GlyphTestVariant* VariantA = NewObject<UC_GlyphTestVariant>(GetTransientPackage(), NAME_None, RF_Transient);
+	UC_GlyphTestVariant* VariantB = NewObject<UC_GlyphTestVariant>(GetTransientPackage(), NAME_None, RF_Transient);
+
+	//融合路由可产生多个变位来源：按数组顺序依次应用（每个 ×2 → 100 × 2 × 2 = 400）
+	TArray<UC_GlyphBase*> Variants;
+	Variants.Add(VariantA);
+	Variants.Add(VariantB);
+	const FGlyphConfigurationContext Multi = BuildRunningContext(Glyph, Variants, EGlyphType::AttackBase, 1, TArray<FGlyphAffix>());
+	TestEqual(TEXT("Two variants both applied"), Multi.Damage, 400.f);
+	TestEqual(TEXT("Multi-variant Cooldown write ignored"), Multi.Cooldown, 10.f);
+	TestEqual(TEXT("Multi-variant MontageRate write allowed"), Multi.MontageRate, 0.5f);
+
+	//空的变位数组等同于无变位
+	const FGlyphConfigurationContext None = BuildRunningContext(Glyph, TArray<UC_GlyphBase*>(), EGlyphType::AttackBase, 1, TArray<FGlyphAffix>());
+	TestEqual(TEXT("Empty variant array keeps base damage"), None.Damage, 100.f);
+
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
