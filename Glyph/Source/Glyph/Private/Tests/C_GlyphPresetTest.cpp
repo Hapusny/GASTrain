@@ -7,20 +7,10 @@
 #include "UObject/Package.h"
 #include "Glyph/C_FusedGlyph.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Tests/C_GlyphTestFixtures.h"
 
 namespace
 {
-	const TCHAR* const PresetGlyphPaths[] = {
-		TEXT("/Game/Game/Glyph/FireScar/BP_C_G_FireScar.BP_C_G_FireScar_C"),
-		TEXT("/Game/Game/Glyph/EmberShard/BP_C_G_EmberShard.BP_C_G_EmberShard_C"),
-		TEXT("/Game/Game/Glyph/Dewdrop/BP_C_G_Dewdrop.BP_C_G_Dewdrop_C"),
-	};
-
-	UClass* LoadPresetGlyphClass(int32 Index)
-	{
-		return LoadClass<UC_GlyphBase>(nullptr, PresetGlyphPaths[Index]);
-	}
-
 	UC_GlyphInventoryComponent* MakePresetInventory()
 	{
 		return NewObject<UC_GlyphInventoryComponent>(GetTransientPackage(), NAME_None, RF_Transient);
@@ -31,9 +21,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphPresetSaveApplyTest, "Glyph.Preset.SaveAp
 
 bool FGlyphPresetSaveApplyTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadPresetGlyphClass(0);
-	UClass* EmberShardClass = LoadPresetGlyphClass(1);
-	UClass* DewdropClass = LoadPresetGlyphClass(2);
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
+	UClass* DewdropClass = UC_Glyph_Dewdrop::StaticClass();
 	if (!TestTrue(TEXT("glyph classes loaded"),
 		IsValid(FireScarClass) && IsValid(EmberShardClass) && IsValid(DewdropClass)))return false;
 
@@ -85,9 +75,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphPresetInvalidRefsTest, "Glyph.Preset.Fuse
 
 bool FGlyphPresetInvalidRefsTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadPresetGlyphClass(0);
-	UClass* EmberShardClass = LoadPresetGlyphClass(1);
-	UClass* DewdropClass = LoadPresetGlyphClass(2);
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
+	UClass* DewdropClass = UC_Glyph_Dewdrop::StaticClass();
 	if (!TestTrue(TEXT("glyph classes loaded"),
 		IsValid(FireScarClass) && IsValid(EmberShardClass) && IsValid(DewdropClass)))return false;
 
@@ -134,8 +124,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphPresetQuickSwitchTest, "Glyph.Preset.Quic
 
 bool FGlyphPresetQuickSwitchTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadPresetGlyphClass(0);
-	UClass* EmberShardClass = LoadPresetGlyphClass(1);
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
 	if (!TestTrue(TEXT("glyph classes loaded"), IsValid(FireScarClass) && IsValid(EmberShardClass)))return false;
 
 	UC_GlyphInventoryComponent* Inventory = MakePresetInventory();

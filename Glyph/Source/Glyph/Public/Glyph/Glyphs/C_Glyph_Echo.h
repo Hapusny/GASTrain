@@ -27,6 +27,10 @@ struct FEchoLevelParams
 	//位移：前方击退距离（1 / 1.5 / 2m）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Echo")
 	float KnockbackDistance = 100.f;
+
+	//变位：音刃伤害比例（0.35 / 0.40 / 0.50）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Echo")
+	float VariantDamageRatio = 0.35f;
 };
 
 /**
@@ -64,10 +68,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
 	float BackflyDuration = 0.25f;
 
-	//变位音刃：本次伤害比例（35/40/50%）、弹射范围 6m、速度与大小
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
-	TArray<float> VariantDamageRatios;
-
+	//变位音刃：弹射范围 6m、速度与大小（伤害比例见 LevelParams.VariantDamageRatio）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Echo")
 	float VariantBounceRange = 600.f;
 

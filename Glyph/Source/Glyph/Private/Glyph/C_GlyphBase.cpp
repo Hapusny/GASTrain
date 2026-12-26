@@ -3,9 +3,6 @@
 
 #include "Glyph/C_GlyphBase.h"
 #include "Ability/C_GameplayAbility.h"
-#include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
-#include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
-#include "Glyph/C_GlyphSpawnActor.h"
 #include "Glyph/Actors/C_GlyphProjectile.h"
 #include "Glyph/Actors/C_GlyphField.h"
 #include "Glyph/Actors/C_GlyphDust.h"
@@ -72,7 +69,7 @@ void UC_GlyphBase::ActivateGlyph()
     //执行令牌自增：上一次执行的计时器 / 时间轴回调全部失效
     ++ExecutionToken;
 
-    //12 枚：按 GlyphType + CurrentLevel 取本级对应槽时间轴；非空 → 时间轴驱动（§3.5）
+    //12 枚：按 GlyphType + CurrentLevel 取本级对应槽时间轴；时间轴为空 / 无效时不做任何事
     const FGlyphTimeline* Timeline = GetActiveTimeline();
     if (Timeline && !IsTimelineEmpty(*Timeline))
     {
@@ -81,10 +78,8 @@ void UC_GlyphBase::ActivateGlyph()
         return;
     }
 
-    //空时间轴（旧 BP）：仍走蓝图事件 + 蒙太奇回调结束，行为不变
-    if (GlyphType == EGlyphType::AttackBase) AttackBase();
-    if (GlyphType == EGlyphType::SkillBase) SkillBase();
-    if (GlyphType == EGlyphType::MoveBase) MoveBase();
+    UE_LOG(LogGlyph, Verbose, TEXT("ActivateGlyph: no timeline (Glyph=%s Slot=%d Level=%d)"),
+        *GetGlyphID().ToString(), static_cast<int32>(GlyphType), CurrentLevel);
 }
 
 FName UC_GlyphBase::GetGlyphID() const
@@ -104,6 +99,11 @@ FString UC_GlyphBase::GetDisplayName() const
         }
     }
 
+    return GetDisplayNameForID(GetGlyphID());
+}
+
+FString UC_GlyphBase::GetDisplayNameForID(FName InGlyphID)
+{
     struct FEntry { const TCHAR* ID; const TCHAR* Name; };
     static const FEntry Entries[] = {
         { TEXT("FireScar"), TEXT("火痕") },
@@ -119,12 +119,11 @@ FString UC_GlyphBase::GetDisplayName() const
         { TEXT("Echo"), TEXT("回音") },
         { TEXT("BeaconFire"), TEXT("连烽") },
     };
-    const FName OwnID = GetGlyphID();
     for (const FEntry& Entry : Entries)
     {
-        if (OwnID == FName(Entry.ID))return FString(Entry.Name);
+        if (InGlyphID == FName(Entry.ID))return FString(Entry.Name);
     }
-    return OwnID.ToString();
+    return InGlyphID.ToString();
 }
 
 void UC_GlyphBase::ApplyAITags(const TArray<FName>& AttackTags, const TArray<FName>& SkillTags, const TArray<FName>& MoveTags)
@@ -214,14 +213,36 @@ void ClampConfigurationContext(FGlyphConfigurationContext& Context)
     ClampNonNegative(Context.MoveFactor, TEXT("MoveFactor"));
 
     //12 枚：新增字段钳制（§3.3）
-    ClampNonNegative(Context.MoveSpeedRate, TEXT("MoveSpeedRate"));
-    Context.DamageReductionBonus = FMath::Clamp(Context.DamageReductionBonus, 0.f, 1.f);
     Context.IgnoreResistanceChance = FMath::Clamp(Context.IgnoreResistanceChance, 0.f, 1.f);
     ClampNonNegative(Context.SpawnActorContext.Range, TEXT("SpawnActorContext.Range"));
     ClampNonNegative(Context.SpawnActorContext.KnockbackDistance, TEXT("SpawnActorContext.KnockbackDistance"));
     for (FGlyphChargeContext& ChargeContext : Context.ChargeContexts)
     {
         ClampNonNegative(ChargeContext.KnockbackDistance, TEXT("ChargeContext.KnockbackDistance"));
+    }
+}
+
+void SettleGlyphCharge(FGlyphConfigurationContext& Context, float ChargeTime)
+{
+    for (int32 Index = 0; Index < Context.ChargeContexts.Num(); ++Index)
+    {
+        const FGlyphChargeContext& Charge = Context.ChargeContexts[Index];
+        if (Charge.ChargeTime <= 0.f)continue;
+
+        const bool bFull = ChargeTime >= Charge.ChargeTime;
+        const float TimeRate = bFull ? 1.f : FMath::Clamp(ChargeTime / Charge.ChargeTime, 0.f, 1.f);
+
+        Context.Damage *= (Charge.DamageRate - 1.f) * TimeRate + 1.f;
+        Context.CollisionSize *= (Charge.CollisionSizeRate - 1.f) * TimeRate + 1.f;
+        Context.SpawnActorContext.Damage *= (Charge.SpawnActorDamageRate - 1.f) * TimeRate + 1.f;
+        Context.SpawnActorContext.Size *= (Charge.SpawnActorSizeRate - 1.f) * TimeRate + 1.f;
+        Context.SpawnActorContext.FireSpeed *= (Charge.SpawnActorSpeedRate - 1.f) * TimeRate + 1.f;
+        Context.SpawnActorContext.Range *= (Charge.SpawnActorRangeRate - 1.f) * TimeRate + 1.f;
+        //该段蓄满时叠加击退距离（部分蓄力不叠加）
+        if (bFull) Context.SpawnActorContext.KnockbackDistance += Charge.KnockbackDistance;
+
+        if (!bFull) break;
+        ChargeTime -= Charge.ChargeTime;
     }
 }
 
@@ -238,45 +259,27 @@ FGlyphConfigurationContext BuildRunningContext(
         return Context;
     }
 
-    //1. 复制本位对应功能槽的基础配置
-    //12 枚：有三级配置表（LevelConfigurations）时直取本级配置，不再乘固定等级倍率；否则走旧单套配置 + 倍率
+    //1. 复制本位对应功能槽的该级配置（索引 0/1/2 = L1/L2/L3）
     const int32 LevelIndex = FMath::Clamp(Level, 1, 3) - 1;
-    const bool bHasLevelConfig = BaseGlyph->LevelConfigurations.IsValidIndex(LevelIndex);
-
-    if (bHasLevelConfig) {
-        const FGlyphLevelConfig& LevelConfig = BaseGlyph->LevelConfigurations[LevelIndex];
-        switch (SlotType) {
-        case EGlyphType::AttackBase: Context = LevelConfig.Attack; break;
-        case EGlyphType::SkillBase:  Context = LevelConfig.Skill;  break;
-        case EGlyphType::MoveBase:   Context = LevelConfig.Move;   break;
-        default:
-            UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: unsupported slot type %d for glyph %s"), static_cast<int32>(SlotType), *GetNameSafe(BaseGlyph));
-            return Context;
-        }
-    } else {
-        switch (SlotType) {
-        case EGlyphType::AttackBase: Context = BaseGlyph->AttackConfiguration; break;
-        case EGlyphType::SkillBase:  Context = BaseGlyph->SkillConfiguration;  break;
-        case EGlyphType::MoveBase:   Context = BaseGlyph->MoveConfiguration;   break;
-        default:
-            UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: unsupported slot type %d for glyph %s"), static_cast<int32>(SlotType), *GetNameSafe(BaseGlyph));
-            return Context;
-        }
+    if (!BaseGlyph->LevelConfigurations.IsValidIndex(LevelIndex)) {
+        UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: %s has no LevelConfigurations[%d]"),
+            *BaseGlyph->GetGlyphID().ToString(), LevelIndex);
+        return Context;
+    }
+    const FGlyphLevelConfig& LevelConfig = BaseGlyph->LevelConfigurations[LevelIndex];
+    switch (SlotType) {
+    case EGlyphType::AttackBase: Context = LevelConfig.Attack; break;
+    case EGlyphType::SkillBase:  Context = LevelConfig.Skill;  break;
+    case EGlyphType::MoveBase:   Context = LevelConfig.Move;   break;
+    default:
+        UE_LOG(LogGlyph, Warning, TEXT("BuildRunningContext: unsupported slot type %d for glyph %s"), static_cast<int32>(SlotType), *GetNameSafe(BaseGlyph));
+        return Context;
     }
 
-    //2. 等级缩放（旧单套配置路径：等级 1 恒等；只缩放伤害/生成物伤害/效果时间；三级表路径不缩放）
-    if (!bHasLevelConfig) {
-        static const float DamageMultipliers[3] = { 1.0f, 1.25f, 1.5f };
-        static const float EffectTimeMultipliers[3] = { 1.0f, 1.1f, 1.2f };
-        Context.Damage *= DamageMultipliers[LevelIndex];
-        Context.SpawnActorContext.Damage *= DamageMultipliers[LevelIndex];
-        Context.EffectTime *= EffectTimeMultipliers[LevelIndex];
-    }
-
-    //3. 词条应用（顺序保持在变位预处理之前）
+    //2. 词条应用（顺序保持在变位预处理之前）
     for (const FGlyphAffix& Affix : Affixes)ApplyGlyphAffix(Context, Affix);
 
-    //4. 变位预处理（PreProcessContext 为蓝图事件，非 const）；Cooldown/BaseTags 禁止改写（MontageRate 已解禁）
+    //3. 变位预处理（PreProcessContext 为蓝图事件，非 const）；Cooldown/BaseTags 禁止改写
     //融合路由后变位来源可以有多个，按数组顺序依次应用（融合本位：副源 → 槽位变位；融合变位：主源 → 副源）
     for (UC_GlyphBase* VariantGlyph : VariantGlyphs) {
         if (!IsValid(VariantGlyph)) continue;
@@ -295,7 +298,7 @@ FGlyphConfigurationContext BuildRunningContext(
         }
     }
 
-    //5. 钳制（蓄力结算在运行时完成后再调用一次）
+    //4. 钳制（蓄力结算在运行时完成后再调用一次）
     ClampConfigurationContext(Context);
 
     UE_LOG(LogGlyph, Verbose, TEXT("BuildRunningContext: Glyph=%s Slot=%d Level=%d Affixes=%d Variants=%d Damage=%.2f SpawnDamage=%.2f EffectTime=%.2f Cooldown=%.2f"),
@@ -303,18 +306,6 @@ FGlyphConfigurationContext BuildRunningContext(
         Context.Damage, Context.SpawnActorContext.Damage, Context.EffectTime, Context.Cooldown);
 
     return Context;
-}
-
-FGlyphConfigurationContext BuildRunningContext(
-    const UC_GlyphBase* BaseGlyph,
-    const UC_GlyphBase* VariantGlyph,
-    EGlyphType SlotType,
-    int32 Level,
-    const TArray<FGlyphAffix>& Affixes)
-{
-    TArray<UC_GlyphBase*> VariantGlyphs;
-    if (IsValid(VariantGlyph)) VariantGlyphs.Add(const_cast<UC_GlyphBase*>(VariantGlyph));
-    return BuildRunningContext(BaseGlyph, VariantGlyphs, SlotType, Level, Affixes);
 }
 
 void UC_GlyphBase::BaseEvent(EBaseEventType EventType, const FGlyphEventContext& Context)
@@ -328,102 +319,6 @@ void UC_GlyphBase::TryEndAbility()
     UC_GameplayAbility* Ability = Cast<UC_GameplayAbility>(OwningAbility.Get());
     if (!IsValid(Ability))return;
     if (Ability->IsActive())Ability->EndAbilityFormRef();
-}
-
-void UC_GlyphBase::InitializeActorByContext(AC_GlyphSpawnActor* Actor, const FGlyphSpawnActorContext& Context)
-{
-    if (!IsValid(Actor))return;
-    Actor->SpawnActorType = Context.SpawnType;
-    Actor->Damage = Context.Damage;
-    Actor->DamageAttribute = Context.DamageAttribute;
-    Actor->FireSpeed = Context.FireSpeed;
-    Actor->bCanPenetrate = Context.bCanPenetrate;
-}
-
-UAbilityTask_WaitGameplayEvent* UC_GlyphBase::CreateWaitGameplayEventTask(FGameplayTag EventTag, AActor* OptionalExternalTarget, bool OnlyTriggerOnce, bool OnlyMatchExact)
-{
-    if (!OwningAbility.IsValid() || !EventTag.IsValid())return nullptr;
-
-    // 直接调用工厂函数生成，激活并返回
-    UAbilityTask_WaitGameplayEvent* Task = UAbilityTask_WaitGameplayEvent::WaitGameplayEvent(OwningAbility.Get(), EventTag, OptionalExternalTarget, OnlyTriggerOnce, OnlyMatchExact);
-    if(IsValid(Task))Task->ReadyForActivation();
-    return Task;
-}
-
-UAbilityTask_PlayMontageAndWait* UC_GlyphBase::CreatePlayMontageAndWaitTask(FName TaskInstanceName, UAnimMontage* MontageToPlay, float Rate, FName StartSection, bool bStopWhenAbilityEnds, float AnimRootMotionTranslationScale, float StartTimeSeconds, bool bAllowInterruptAfterBlendOut, bool bAutoEndAbility)
-{
-    if (!OwningAbility.IsValid())return nullptr;
-
-    // 直接调用工厂函数生成，激活,按需绑定默认结束ability并返回
-    //12 枚：C++ 刻印传 bAutoEndAbility=false，由时间轴结束；旧 BP 默认 true 不受影响
-    UAbilityTask_PlayMontageAndWait* Task = UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(OwningAbility.Get(), TaskInstanceName, MontageToPlay, Rate, StartSection, bStopWhenAbilityEnds, AnimRootMotionTranslationScale, StartTimeSeconds, bAllowInterruptAfterBlendOut);
-    if (IsValid(Task)) {
-        Task->ReadyForActivation();
-        if (bAutoEndAbility) {
-            Task->OnBlendOut.AddUniqueDynamic(this, &ThisClass::TryEndAbility);
-            Task->OnCancelled.AddUniqueDynamic(this, &ThisClass::TryEndAbility);
-            Task->OnCompleted.AddUniqueDynamic(this, &ThisClass::TryEndAbility);
-            Task->OnInterrupted.AddUniqueDynamic(this, &ThisClass::TryEndAbility);
-        }
-    }
-    return Task;
-}
-
-TArray<AActor*> UC_GlyphBase::SpawnActor(TSubclassOf<AC_GlyphSpawnActor> ActorClass, const FGlyphSpawnActorContext& GlyphSpawnActorContext)
-{
-    UWorld* World = GetWorld();
-    TArray<AActor*> Actors;
-    if (!IsValid(World))return Actors;
-
-    if (!IsValid(ActorClass))return Actors;
-
-    if (!OwningAbility.IsValid()) return Actors;
-    AC_BaseCharacter* Owner = Cast<AC_BaseCharacter>(OwningAbility.Get()->GetAvatarActorFromActorInfo());
-    if (!IsValid(Owner))return Actors;
-
-    //生成
-    AC_GlyphSpawnActor* SpawnedActor = nullptr;
-
-    FTransform Transform;
-    if (!GlyphSpawnActorContext.bOverrideOrigin)Transform.SetLocation(Owner->GetActorLocation());
-    else Transform.SetLocation(GlyphSpawnActorContext.Origin);
-    Transform.SetLocation(Transform.GetLocation() + Owner->GetActorForwardVector() * GlyphSpawnActorContext.ForwardOffset + FVector(0.f, 0.f, GlyphSpawnActorContext.ElevationOffset));
-
-    if (!GlyphSpawnActorContext.bOverrideRotation)Transform.SetRotation(Owner->GetActorRotation().Quaternion());
-    else Transform.SetRotation(GlyphSpawnActorContext.Rotation);
-
-    Transform.SetScale3D(GlyphSpawnActorContext.Size);
-
-    switch (GlyphSpawnActorContext.SpawnType)
-    {
-    case EGlyphSpawnActorType::None:
-        SpawnedActor = World->SpawnActorDeferred<AC_GlyphSpawnActor>(ActorClass, Transform, Owner, Owner, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-        if (SpawnedActor) {
-            SpawnedActor->Glyph = TWeakObjectPtr<UC_GlyphBase>(this);
-            InitializeActorByContext(SpawnedActor, GlyphSpawnActorContext);
-
-            SpawnedActor->FinishSpawning(Transform);
-        }
-        if (SpawnedActor) Actors.Add(SpawnedActor);
-        break;
-
-    case EGlyphSpawnActorType::Orbit:
-        for (int i = 0; i < GlyphSpawnActorContext.Number; i++) {
-            SpawnedActor = World->SpawnActorDeferred<AC_GlyphSpawnActor>(ActorClass, Transform, Owner, Owner, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-            if (SpawnedActor) {
-                SpawnedActor->Glyph = TWeakObjectPtr<UC_GlyphBase>(this);
-                InitializeActorByContext(SpawnedActor, GlyphSpawnActorContext);
-                SpawnedActor->SetOrbit(GlyphSpawnActorContext.OrbitDistance, GlyphSpawnActorContext.OrbitAngleSpeed, 360.f / GlyphSpawnActorContext.Number * i);
-
-                SpawnedActor->FinishSpawning(Transform);
-            }
-            if (SpawnedActor) Actors.Add(SpawnedActor);
-        }
-        break;
-    default:
-        break;
-    }
-    return Actors;
 }
 
 namespace
@@ -447,25 +342,7 @@ namespace
     }
 }
 
-TArray<AActor*> UC_GlyphBase::SphereCollisionOverlapCheck(AActor* AvatarActor, float HitBoxRadius, float HitBoxForwardOffset, float HitBoxElevationOffset, bool bDrawDebugs)
-{
-    //旧 BP 兼容：保持原有行为（不限阵营；不处理障碍截断）
-    return SphereCollisionOverlapCheckEx(AvatarActor, HitBoxRadius, HitBoxForwardOffset, HitBoxElevationOffset, bDrawDebugs, false, true, false);
-}
-
-TArray<AActor*> UC_GlyphBase::BoxCollisionOverlapCheck(AActor* AvatarActor, FVector BoxSize, float HitBoxForwardOffset, float HitBoxElevationOffset, bool bDrawDebugs)
-{
-    //旧 BP 兼容：保持原有行为（不限阵营；不处理障碍截断）
-    return BoxCollisionOverlapCheckEx(AvatarActor, BoxSize, HitBoxForwardOffset, HitBoxElevationOffset, bDrawDebugs, false, true, false);
-}
-
-TArray<AActor*> UC_GlyphBase::LineCollisionHitCheck(AActor* AvatarActor, float Length, float HitBoxForwardOffset, float HitBoxElevationOffset, bool bDrawDebugs)
-{
-    //旧 BP 兼容：保持原有行为（不截断障碍；不限阵营）
-    return LineCollisionHitCheckEx(AvatarActor, Length, HitBoxForwardOffset, HitBoxElevationOffset, bDrawDebugs, false, true, false);
-}
-
-//---- 12 枚：带阵营 / 穿透开关的新检测（§4.1 / §4.4）----
+//---- 12 枚：带阵营 / 穿透开关的检测（§4.1 / §4.4）----
 
 namespace
 {
@@ -755,16 +632,7 @@ float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttr
             UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Damage, Damage);
 
             //将枚举转为对应的元素Tag
-            FGameplayTag ElementTag;
-            switch (Attribute)
-            {
-            case EGlyphAttribute::Fire:  ElementTag = CTags::Datas::Elements::Fire; break;
-            case EGlyphAttribute::Water: ElementTag = CTags::Datas::Elements::Water; break;
-            case EGlyphAttribute::Wind:  ElementTag = CTags::Datas::Elements::Wind; break;
-            case EGlyphAttribute::Soil:  ElementTag = CTags::Datas::Elements::Soil; break;
-            default: break;
-            }
-
+            const FGameplayTag ElementTag = ElementToAttributeTag(Attribute);
             if (ElementTag.IsValid())
             {
                 SpecHandle.Data->AddDynamicAssetTag(ElementTag);
@@ -842,23 +710,6 @@ float UC_GlyphBase::ApplyDamageToTarget(AActor* Target, float Damage, EGlyphAttr
     return Damage;
 }
 
-void UC_GlyphBase::ApplyEffectToTarget(AActor* Target, TSubclassOf<UGameplayEffect> Effect, float Duration, float Level)
-{
-    if (!IsValid(Effect))return;
-    if (!IsValid(Target))return;
-    AC_BaseCharacter* TargetCharacter = Cast<AC_BaseCharacter>(Target);
-    if (!IsValid(TargetCharacter))return;
-    UAbilitySystemComponent* ASC = TargetCharacter->GetAbilitySystemComponent();
-    if (!IsValid(ASC))return;
-    FGameplayEffectContextHandle ContextHandle = ASC->MakeEffectContext();
-    FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(Effect, Level, ContextHandle);
-
-    if (Duration != 0.f)UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Duration, Duration);
-
-    ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
-
-}
-
 FGlyphConfigurationContext UC_GlyphBase::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
     return Context;
@@ -867,18 +718,6 @@ FGlyphConfigurationContext UC_GlyphBase::PreProcessContext_Implementation(EGlyph
 //---- 12 枚：入口 C++ 化默认实现 ----
 
 void UC_GlyphBase::PreActivate_Implementation()
-{
-}
-
-void UC_GlyphBase::AttackBase_Implementation()
-{
-}
-
-void UC_GlyphBase::SkillBase_Implementation()
-{
-}
-
-void UC_GlyphBase::MoveBase_Implementation()
 {
 }
 
@@ -954,6 +793,55 @@ FVector UC_GlyphBase::GetOwnerForward() const
 {
     const AActor* Avatar = GetAvatar();
     return IsValid(Avatar) ? Avatar->GetActorForwardVector() : FVector::ForwardVector;
+}
+
+//---- 框架公共工具（12 枚共用）----
+
+void UC_GlyphBase::FillProjectileParams(FGlyphProjectileParams& Out, const FVector& Origin, const FVector& Direction) const
+{
+    const FGlyphSpawnActorContext& Spawn = RunningConfiguration.SpawnActorContext;
+    Out.Motion = EGlyphProjectileMotion::Linear;
+    Out.Origin = Origin;
+    Out.Direction = Direction;
+    Out.Speed = Spawn.FireSpeed;
+    Out.Range = Spawn.Range;
+    Out.Size = Spawn.Size;
+    Out.Damage = Spawn.Damage;
+    Out.Attribute = Spawn.DamageAttribute != EGlyphAttribute::None ? Spawn.DamageAttribute : RunningConfiguration.DamageAttribute;
+    Out.DamageEffect = DefaultDamageEffect;
+    Out.PenetrateCount = 0;
+    Out.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
+}
+
+FVector UC_GlyphBase::GetProjectileOrigin(float ExtraForward) const
+{
+    return GetOwnerLocation()
+        + GetOwnerForward() * (RunningConfiguration.HitBoxForwardOffset + ExtraForward)
+        + FVector(0.f, 0.f, RunningConfiguration.HitBoxElevationOffset);
+}
+
+TArray<FVector> UC_GlyphBase::BuildFanDirections(const FVector& Forward, int32 Count, float StepAngleDeg)
+{
+    TArray<FVector> Directions;
+    Directions.Reserve(FMath::Max(0, Count));
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const float AngleDeg = Count > 1 ? StepAngleDeg * (Index - (Count - 1) * 0.5f) : 0.f;
+        Directions.Add(Forward.RotateAngleAxis(AngleDeg, FVector::UpVector));
+    }
+    return Directions;
+}
+
+FGameplayTag UC_GlyphBase::ElementToAttributeTag(EGlyphAttribute Attribute)
+{
+    switch (Attribute)
+    {
+    case EGlyphAttribute::Fire:  return CTags::Datas::Elements::Fire;
+    case EGlyphAttribute::Water: return CTags::Datas::Elements::Water;
+    case EGlyphAttribute::Wind:  return CTags::Datas::Elements::Wind;
+    case EGlyphAttribute::Soil:  return CTags::Datas::Elements::Soil;
+    default: return FGameplayTag();
+    }
 }
 
 //---- 12 枚：执行令牌与时间轴（§3.5）----
@@ -1451,19 +1339,12 @@ int32 UC_GlyphBase::ApplyAreaDamage(const FVector& Center, float Radius, float D
     //火属性同时把与范围球相交的粉尘球纳入目标（ApplyDamageToTarget 粉尘分支 → 引爆；§3.8 自然连锁）
     if (Attribute == EGlyphAttribute::Fire)
     {
-        if (UWorld* World = GetWorld())
+        TArray<AActor*> Dusts;
+        AppendDustsInSphere_Glyph(GetWorld(), Center, Radius, Dusts);
+        for (AActor* DustTarget : Dusts)
         {
-            for (TActorIterator<AC_GlyphDust> It(World); It; ++It)
-            {
-                AC_GlyphDust* Dust = *It;
-                if (!IsValid(Dust) || Dust->IsTriggered()) continue;
-                const float Reach = FMath::Max(0.f, Radius) + Dust->GetDustRadius();
-                if (FVector::DistSquared(Center, Dust->GetActorLocation()) <= Reach * Reach)
-                {
-                    ApplyDamageToTarget(Dust, Damage, Attribute, DamageEffect);
-                    ++HitCount;
-                }
-            }
+            ApplyDamageToTarget(DustTarget, Damage, Attribute, DamageEffect);
+            ++HitCount;
         }
     }
     return HitCount;
@@ -1550,28 +1431,12 @@ void UC_GlyphBase::ApplyBlind(AActor* Target, float Duration)
     }
 }
 
-void UC_GlyphBase::ApplyTaunt(AActor* Enemy, AActor* TauntActor, float Duration)
-{
-    if (AC_BaseCharacter* EnemyCharacter = Cast<AC_BaseCharacter>(Enemy))
-    {
-        EnemyCharacter->SetTaunt(TauntActor, Duration);
-    }
-}
-
 void UC_GlyphBase::ApplyInvisible(AActor* Owner, float Duration)
 {
     if (AC_BaseCharacter* OwnerCharacter = Cast<AC_BaseCharacter>(Owner))
     {
-        //记录来源刻印与等级：3 级解隐攻击 ×1.5（§3.6）
-        OwnerCharacter->SetInvisible(Duration, this, CurrentLevel);
-    }
-}
-
-void UC_GlyphBase::BreakInvisible(AActor* Owner)
-{
-    if (AC_BaseCharacter* OwnerCharacter = Cast<AC_BaseCharacter>(Owner))
-    {
-        OwnerCharacter->ClearStatus(EGlyphStatusType::Invisible);
+        //记录来源刻印等级：3 级解隐攻击 ×1.5（§3.6）
+        OwnerCharacter->SetInvisible(Duration, CurrentLevel);
     }
 }
 
@@ -1817,8 +1682,6 @@ void UC_GlyphBase::MoveOwner(const FGlyphMoveRequest& Request)
     ActiveMove.Distance = Distance;
     ActiveMove.Duration = Request.Duration;
     ActiveMove.bGhost = Request.Mode == EGlyphMoveMode::Ghost;
-    //OnTravel 始终广播（燃屑变位等沿轨迹生成粉尘用）；没有监听者时无副作用
-    ActiveMove.bEmitTravel = true;
     ActiveMove.bArc = Request.ArcHeight > 0.f;
     ActiveMove.ArcHeight = FMath::Max(0.f, Request.ArcHeight);
     ActiveMove.BaseZ = OwnerCharacter->GetActorLocation().Z;
@@ -1886,19 +1749,16 @@ void UC_GlyphBase::TickMoveOwner()
         ActiveMove.Moved += ActuallyMoved;
 
         //沿途按距离广播 OnTravel（燃屑变位等）
-        if (ActiveMove.bEmitTravel)
+        ActiveMove.TravelAccumulated += ActuallyMoved;
+        while (ActiveMove.TravelAccumulated >= TravelEventDistance)
         {
-            ActiveMove.TravelAccumulated += ActuallyMoved;
-            while (ActiveMove.TravelAccumulated >= TravelEventDistance)
-            {
-                ActiveMove.TravelAccumulated -= TravelEventDistance;
-                FGlyphEventContext EventContext;
-                EventContext.BaseGlyph = this;
-                EventContext.EventLocation = OwnerCharacter->GetActorLocation();
-                EventContext.EventToward = ActiveMove.Direction;
-                EventContext.HitActor = nullptr;
-                BaseEvent(EBaseEventType::OnTravel, EventContext);
-            }
+            ActiveMove.TravelAccumulated -= TravelEventDistance;
+            FGlyphEventContext EventContext;
+            EventContext.BaseGlyph = this;
+            EventContext.EventLocation = OwnerCharacter->GetActorLocation();
+            EventContext.EventToward = ActiveMove.Direction;
+            EventContext.HitActor = nullptr;
+            BaseEvent(EBaseEventType::OnTravel, EventContext);
         }
     }
 
@@ -1965,15 +1825,6 @@ void UC_GlyphBase::ApplyPullStep(AActor* Target, const FVector& Center, float St
     if (AC_BaseCharacter* TargetCharacter = Cast<AC_BaseCharacter>(Target))
     {
         TargetCharacter->ApplyPullStepMotion(Center, StrengthPerSecond, DeltaTime);
-    }
-}
-
-void UC_GlyphBase::SetMoveSpeedRate(float Rate, float Duration)
-{
-    if (AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
-    {
-        //按 Source=this 登记：执行结束 CleanupExecution 自动移除
-        OwnerCharacter->AddMoveSpeedModifier(this, Rate, Duration);
     }
 }
 

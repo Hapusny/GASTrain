@@ -13,17 +13,16 @@ UC_Glyph_TideMist::UC_Glyph_TideMist()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].ConeAngle = 60.f; LevelParams[0].WetPercent = 0.10f; LevelParams[0].bMist = false; LevelParams[0].bFogTrail = false;
-	LevelParams[1].ConeAngle = 90.f; LevelParams[1].WetPercent = 0.12f; LevelParams[1].bMist = false; LevelParams[1].bFogTrail = false;
-	LevelParams[2].ConeAngle = 90.f; LevelParams[2].WetPercent = 0.15f; LevelParams[2].bMist = true;  LevelParams[2].bFogTrail = true;
+	LevelParams[0].ConeAngle = 60.f; LevelParams[0].WetPercent = 0.10f; LevelParams[0].bFogTrail = false;
+	LevelParams[1].ConeAngle = 90.f; LevelParams[1].WetPercent = 0.12f; LevelParams[1].bFogTrail = false;
+	LevelParams[2].ConeAngle = 90.f; LevelParams[2].WetPercent = 0.15f; LevelParams[2].bFogTrail = true;
 
 	auto MakeAttack = [](float Damage, float Range)
 	{
 		FGlyphConfigurationContext Ctx;
-		Ctx.Damage = Damage;                                  //10 / 12 / 15
+		Ctx.Damage = Damage;                                  //11 / 13 / 16
 		Ctx.DamageAttribute = EGlyphAttribute::Water;
 		Ctx.CollisionSize = FVector(Range, 100.f, 100.f);    //X = 锥形射程 4/5/5m
-		Ctx.EffectTime = 0.8f;
 		return Ctx;
 	};
 	auto MakeFogDomain = [](float Cooldown, float Radius, float Duration)
@@ -39,9 +38,7 @@ UC_Glyph_TideMist::UC_Glyph_TideMist()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Water;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.MoveFactor = Distance;                           //3/4/5m
+		Ctx.MoveFactor = Distance;                           //4/5/6m
 		Ctx.EffectTime = 0.5f;
 		return Ctx;
 	};
@@ -105,25 +102,23 @@ void UC_Glyph_TideMist::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 
 void UC_Glyph_TideMist::DoBreath()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FTideMistLevelParams& Params = LevelParams[LevelIndex];
+	const FTideMistLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
-	//锥形水雾：前方 CollisionSize.X 射程、Params.ConeAngle 角度
+	//锥形水雾：前方 CollisionSize.X 射程、Params->ConeAngle 角度
 	const TArray<AActor*> Targets = FindHostilesInCone(GetOwnerLocation(), GetOwnerForward(),
-		RunningConfiguration.CollisionSize.X, Params.ConeAngle);
+		RunningConfiguration.CollisionSize.X, Params->ConeAngle);
 	ApplyDamageToTargets(Targets, RunningConfiguration.Damage, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
 	for (AActor* Target : Targets)
 	{
-		ApplyWet(Target, Params.WetPercent, WetDuration);
+		ApplyWet(Target, Params->WetPercent, WetDuration);
 	}
 }
 
 void UC_Glyph_TideMist::DoMist()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FTideMistLevelParams& Params = LevelParams[LevelIndex];
+	const FTideMistLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	//L3 残留雾团：半径 2m、3s、每秒对范围内敌人 ApplyWet（无伤害）
 	FGlyphFieldParams Field;
@@ -132,18 +127,17 @@ void UC_Glyph_TideMist::DoMist()
 	Field.Radius = MistRadius;
 	Field.Duration = MistDuration;
 	Field.TickInterval = MistTickInterval;
-	Field.Attribute = GlyphAttribute;
+	Field.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 	Field.DamageEffect = DefaultDamageEffect;
-	Field.WetPercent = Params.WetPercent;
+	Field.WetPercent = Params->WetPercent;
 	Field.WetDuration = WetDuration;
 	SpawnField(Field);
 }
 
 void UC_Glyph_TideMist::DoField()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FTideMistLevelParams& Params = LevelParams[LevelIndex];
+	const FTideMistLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	//雾霭领域：以自身为圆心，半径 = CollisionSize.X（3/3.5/4m），持续 = EffectTime（3/4/4s）
 	//范围内敌人持续失去视野 + 潮湿；无伤害
@@ -153,20 +147,19 @@ void UC_Glyph_TideMist::DoField()
 	Field.Radius = FMath::Max(50.f, RunningConfiguration.CollisionSize.X);
 	Field.Duration = RunningConfiguration.EffectTime > 0.f ? RunningConfiguration.EffectTime : 3.f;
 	Field.TickInterval = FogTickInterval;
-	Field.Attribute = GlyphAttribute;
+	Field.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 	Field.DamageEffect = DefaultDamageEffect;
 	Field.bBlind = true;
 	Field.BlindDuration = BlindDuration;
-	Field.WetPercent = Params.WetPercent;
+	Field.WetPercent = Params->WetPercent;
 	Field.WetDuration = WetDuration;
 	SpawnField(Field);
 }
 
 void UC_Glyph_TideMist::DoGhost()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FTideMistLevelParams& Params = LevelParams[LevelIndex];
+	const FTideMistLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	const float Duration = FMath::Max(0.05f, RunningConfiguration.EffectTime);
 	const FVector Start = GetOwnerLocation();
@@ -181,7 +174,7 @@ void UC_Glyph_TideMist::DoGhost()
 	Move.Duration = Duration;
 	Move.Mode = EGlyphMoveMode::Ghost;
 	TWeakObjectPtr<UC_Glyph_TideMist> WeakThis(this);
-	const bool bFogTrail = Params.bFogTrail;
+	const bool bFogTrail = Params->bFogTrail;
 	Move.OnFinished = [WeakThis, Start, bFogTrail]()
 	{
 		//L3：穿行中穿过的敌人立即潮湿（按实际穿行路径）
@@ -201,7 +194,7 @@ void UC_Glyph_TideMist::DoGhost()
 		Glyph->EndAction();
 	});
 
-	//L3：沿路径生成 Segment 雾带（宽 1.5m、2s：带内 tick 失明 + 潮湿）
+	//L3：沿路径生成 Segment 雾带（宽 1.5m、2.5s：带内 tick 失明 + 潮湿）
 	if (bFogTrail)
 	{
 		FGlyphFieldParams Field;
@@ -211,11 +204,11 @@ void UC_Glyph_TideMist::DoGhost()
 		Field.Width = FogTrailWidth;
 		Field.Duration = FogTrailDuration;
 		Field.TickInterval = FogTrailTickInterval;
-		Field.Attribute = GlyphAttribute;
+		Field.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 		Field.DamageEffect = DefaultDamageEffect;
 		Field.bBlind = true;
 		Field.BlindDuration = BlindDuration;
-		Field.WetPercent = Params.WetPercent;
+		Field.WetPercent = Params->WetPercent;
 		Field.WetDuration = WetDuration;
 		SpawnField(Field);
 	}
@@ -223,10 +216,10 @@ void UC_Glyph_TideMist::DoGhost()
 
 void UC_Glyph_TideMist::ApplyWetAlongPath(const FVector& Start, const FVector& End)
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
+	const FTideMistLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
-	const float WetPercent = LevelParams[LevelIndex].WetPercent;
+	const float WetPercent = Params->WetPercent;
 	const FVector MidPoint = (Start + End) * 0.5f;
 	const float HalfLength = FVector::Dist(Start, End) * 0.5f;
 	const float HalfWidth = FMath::Max(1.f, FogTrailWidth * 0.5f);
@@ -252,8 +245,8 @@ void UC_Glyph_TideMist::BaseEventReceived_Implementation(EBaseEventType EventTyp
 {
 	//变位：命中目标附加潮湿（易伤 +10/12/15%，3s；按变位刻印自身等级）
 	if (EventType != EBaseEventType::OnHit || !IsValid(Context.HitActor)) return;
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
+	const FTideMistLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
-	ApplyWet(Context.HitActor, LevelParams[LevelIndex].WetPercent, WetDuration);
+	ApplyWet(Context.HitActor, Params->WetPercent, WetDuration);
 }

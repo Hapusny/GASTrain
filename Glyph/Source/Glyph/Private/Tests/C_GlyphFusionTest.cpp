@@ -7,22 +7,10 @@
 #include "UObject/Package.h"
 #include "Glyph/C_FusedGlyph.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Tests/C_GlyphTestFixtures.h"
 
 namespace
 {
-	const TCHAR* const FusionGlyphPaths[] = {
-		TEXT("/Game/Game/Glyph/FireScar/BP_C_G_FireScar.BP_C_G_FireScar_C"),
-		TEXT("/Game/Game/Glyph/EmberShard/BP_C_G_EmberShard.BP_C_G_EmberShard_C"),
-		TEXT("/Game/Game/Glyph/Dewdrop/BP_C_G_Dewdrop.BP_C_G_Dewdrop_C"),
-		TEXT("/Game/Game/Glyph/Slab/BP_C_G_Slab.BP_C_G_Slab_C"),
-		TEXT("/Game/Game/Glyph/Zephyr/BP_C_G_Zephyr.BP_C_G_Zephyr_C"),
-	};
-
-	UClass* LoadFusionGlyphClass(int32 Index)
-	{
-		return LoadClass<UC_GlyphBase>(nullptr, FusionGlyphPaths[Index]);
-	}
-
 	UC_GlyphInventoryComponent* MakeFusionInventory()
 	{
 		return NewObject<UC_GlyphInventoryComponent>(GetTransientPackage(), NAME_None, RF_Transient);
@@ -42,8 +30,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphFusionUpgradeTest, "Glyph.Fusion.UpgradeA
 
 bool FGlyphFusionUpgradeTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadFusionGlyphClass(0);
-	UClass* EmberShardClass = LoadFusionGlyphClass(1);
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
 	if (!TestTrue(TEXT("glyph classes loaded"), IsValid(FireScarClass) && IsValid(EmberShardClass)))return false;
 
 	UC_GlyphInventoryComponent* Inventory = MakeFusionInventory();
@@ -82,8 +70,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphFusionResultTest, "Glyph.Fusion.ResultAnd
 
 bool FGlyphFusionResultTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadFusionGlyphClass(0);
-	UClass* EmberShardClass = LoadFusionGlyphClass(1);
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
 	if (!TestTrue(TEXT("glyph classes loaded"), IsValid(FireScarClass) && IsValid(EmberShardClass)))return false;
 
 	UC_GlyphInventoryComponent* Inventory = MakeFusionInventory();
@@ -132,11 +120,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphFusionSlotCoexistenceTest, "Glyph.Fusion.
 
 bool FGlyphFusionSlotCoexistenceTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadFusionGlyphClass(0);
-	UClass* EmberShardClass = LoadFusionGlyphClass(1);
-	UClass* DewdropClass = LoadFusionGlyphClass(2);
-	UClass* SlabClass = LoadFusionGlyphClass(3);
-	UClass* ZephyrClass = LoadFusionGlyphClass(4);
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
+	UClass* DewdropClass = UC_Glyph_Dewdrop::StaticClass();
+	UClass* SlabClass = UC_Glyph_Slab::StaticClass();
+	UClass* ZephyrClass = UC_Glyph_Zephyr::StaticClass();
 	if (!TestTrue(TEXT("glyph classes loaded"),
 		IsValid(FireScarClass) && IsValid(EmberShardClass) && IsValid(DewdropClass)
 		&& IsValid(SlabClass) && IsValid(ZephyrClass)))

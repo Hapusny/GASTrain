@@ -23,6 +23,20 @@ struct FSlabLevelParams
 	//位移：格挡成功 L3 获得护盾
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
 	bool bBlockShield = false;
+
+	//变位（位于变位槽期间的槽位效果）：移速倍率（0.90 / 0.88 / 0.85）与 L3 额外减伤比例
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
+	float VariantMoveSpeedRate = 0.90f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
+	float VariantDamageReduction = 0.f;
+
+	//变位（执行期配置修正）：伤害加成比例与范围加成（cm）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
+	float VariantDamageBonus = 0.10f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
+	float VariantRangeBonus = 100.f;
 };
 
 /**
@@ -45,6 +59,10 @@ public:
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
 	virtual void OnSlotInputReleased(EGlyphType SlotType) override;
 
+	//槽位效果：位于任意变位槽时移速降低；L3 额外获得常驻减伤
+	virtual void ApplySlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) override;
+	virtual void RemoveSlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) override;
+
 	//持盾最长时间（秒；持满自动盾击）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Slab")
 	float GuardMaxDuration = 2.f;
@@ -65,7 +83,6 @@ public:
 	TArray<FSlabLevelParams> LevelParams;
 
 private:
-	void ApplyVariantMoveSpeed();
 	void DoGuardStart();
 	void DoShieldBash();
 	void DoCounterStart();

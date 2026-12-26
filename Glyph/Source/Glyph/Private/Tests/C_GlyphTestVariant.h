@@ -13,4 +13,10 @@ class UC_GlyphTestVariant : public UC_GlyphBase
 
 public:
 	virtual FGlyphConfigurationContext PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context) override;
+	virtual void ApplySlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) override;
+	virtual void RemoveSlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) override;
+
+	//槽位效果调用记录（库存 BindGlyph / UnbindGlyph 驱动）
+	TArray<EGlyphType> AppliedSlotEffects;
+	TArray<EGlyphType> RemovedSlotEffects;
 };

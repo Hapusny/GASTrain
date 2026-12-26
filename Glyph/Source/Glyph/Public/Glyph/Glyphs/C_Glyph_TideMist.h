@@ -20,11 +20,7 @@ struct FTideMistLevelParams
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|TideMist")
 	float WetPercent = 0.10f;
 
-	//普攻 L3：追加残留雾团（半径 2m、3s、每秒潮湿）
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|TideMist")
-	bool bMist = false;
-
-	//位移 L3：沿路径生成雾带（宽 1.5m、2s），穿行中穿过的敌人立即潮湿
+	//位移 L3：沿路径生成雾带（宽 1.5m、2.5s），穿行中穿过的敌人立即潮湿
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|TideMist")
 	bool bFogTrail = false;
 };

@@ -534,25 +534,7 @@ FVector AC_SmallMobCharacter::ComputeSeparation() const
 
 void AC_SmallMobCharacter::ApplyInitialAttributes()
 {
-	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet());
-	if (!IsValid(ASC) || !IsValid(Attributes))return;
-
-	//已有 BP 初始化（MaxHealth > 0）时不重复应用
-	if (Attributes->GetMaxHealth() > 0.f)return;
-
-	if (!IsValid(InitialAttributesEffect))
-	{
-		UE_LOG(LogGlyph, Warning, TEXT("%s has no InitialAttributesEffect; health stays at 0"), *GetNameSafe(this));
-		return;
-	}
-
-	FGameplayEffectContextHandle ContextHandle = ASC->MakeEffectContext();
-	ContextHandle.AddSourceObject(this);
-	ASC->ApplyGameplayEffectToSelf(InitialAttributesEffect.GetDefaultObject(), 1.f, ContextHandle);
-
-	UE_LOG(LogGlyph, Verbose, TEXT("%s initial attributes applied: Health=%.1f/%.1f"),
-		*GetNameSafe(this), Attributes->GetHealth(), Attributes->GetMaxHealth());
+	EnsureInitialAttributes(InitialAttributesEffect, /*bVerboseLog*/true);
 }
 
 AC_PlayerCharacter* AC_SmallMobCharacter::FindPlayer()

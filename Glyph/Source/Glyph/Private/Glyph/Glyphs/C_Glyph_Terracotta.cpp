@@ -17,37 +17,30 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 	//分级结构参数
 	LevelParams.SetNum(3);
 	LevelParams[0].ChargeSearchRadius = 400.f; LevelParams[0].SplitCount = 0; LevelParams[0].SplitDamage = 3.f; LevelParams[0].Arms = 1; LevelParams[0].TauntMaxHealth = 20.f; LevelParams[0].bTauntExplode = false;
+	LevelParams[0].VariantChargeDamage = 4.f; LevelParams[0].VariantChargeSearchRadius = 400.f; LevelParams[0].VariantChargeSplitCount = 0;
+	LevelParams[0].VariantTurretArms = 1; LevelParams[0].VariantTurretDamage = 4.f; LevelParams[0].VariantTauntHealth = 10.f; LevelParams[0].VariantTauntDuration = 2.f;
 	LevelParams[1].ChargeSearchRadius = 500.f; LevelParams[1].SplitCount = 0; LevelParams[1].SplitDamage = 3.f; LevelParams[1].Arms = 2; LevelParams[1].TauntMaxHealth = 30.f; LevelParams[1].bTauntExplode = false;
+	LevelParams[1].VariantChargeDamage = 5.f; LevelParams[1].VariantChargeSearchRadius = 500.f; LevelParams[1].VariantChargeSplitCount = 0;
+	LevelParams[1].VariantTurretArms = 2; LevelParams[1].VariantTurretDamage = 3.f; LevelParams[1].VariantTauntHealth = 15.f; LevelParams[1].VariantTauntDuration = 3.f;
 	LevelParams[2].ChargeSearchRadius = 600.f; LevelParams[2].SplitCount = 2; LevelParams[2].SplitDamage = 3.f; LevelParams[2].Arms = 3; LevelParams[2].TauntMaxHealth = 40.f; LevelParams[2].bTauntExplode = true;
-
-	//变位低配表（按变位等级 1/2/3）
-	VariantChargeDamage = { 4.f, 5.f, 6.f };
-	VariantChargeSearchRadius = { 400.f, 500.f, 500.f };
-	VariantChargeSplitCount = { 0, 0, 2 };
-	VariantTurretArms = { 1, 2, 3 };
-	VariantTurretDamage = { 4.f, 3.f, 3.f };
-	VariantTauntHealth = { 10.f, 15.f, 20.f };
-	VariantTauntDuration = { 2.f, 3.f, 4.f };
+	LevelParams[2].VariantChargeDamage = 6.f; LevelParams[2].VariantChargeSearchRadius = 500.f; LevelParams[2].VariantChargeSplitCount = 2;
+	LevelParams[2].VariantTurretArms = 3; LevelParams[2].VariantTurretDamage = 3.f; LevelParams[2].VariantTauntHealth = 20.f; LevelParams[2].VariantTauntDuration = 4.f; LevelParams[2].bVariantTauntExplode = true;
 
 	auto MakeAttack = [](float Damage)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Damage = Damage;                                  //冲撞伤害 10 / 12 / 9
 		Ctx.DamageAttribute = EGlyphAttribute::Soil;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.EffectTime = 0.6f;
 		return Ctx;
 	};
 	auto MakeTurret = [](float Cooldown, float Damage)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.Damage = Damage;                                  //投石单发 10 / 6 / 5
 		Ctx.DamageAttribute = EGlyphAttribute::Soil;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
 		Ctx.EffectTime = 4.f;                                 //持续 4s
 		FGlyphSpawnActorContext Spawn;
-		Spawn.Damage = Damage;
+		Spawn.Damage = Damage;                                //投石单发 10 / 6 / 5
 		Spawn.DamageAttribute = EGlyphAttribute::Soil;
 		Spawn.FireSpeed = 1400.f;                             //14m/s
 		Spawn.Range = 1000.f;                                 //10m
@@ -60,8 +53,7 @@ UC_Glyph_Terracotta::UC_Glyph_Terracotta()
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
 		Ctx.DamageAttribute = EGlyphAttribute::Soil;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.MoveFactor = FlipDistance;                        //后翻 2/3/4m
+		Ctx.MoveFactor = FlipDistance;                        //后翻 3/4/5m
 		Ctx.EffectTime = Duration;                            //嘲讽持续 3/4/5s
 		return Ctx;
 	};
@@ -125,19 +117,19 @@ void UC_Glyph_Terracotta::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 
 void UC_Glyph_Terracotta::DoSpawn()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FTerracottaLevelParams& Level = LevelParams[LevelIndex];
+	const FTerracottaLevelParams* Level = GetLevelParams(LevelParams);
+	if (!Level) return;
 
 	const FVector OwnerLocation = GetOwnerLocation();
 	const FVector Forward = GetOwnerForward();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
+	const EGlyphAttribute Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 
 	FGlyphSummonParams Summon;
 	Summon.Forward = Forward;
-	Summon.Attribute = EGlyphAttribute::Soil;
+	Summon.Attribute = Attribute;
 	Summon.DamageEffect = DefaultDamageEffect;
-	Summon.BodyScale = BodyScales.IsValidIndex(LevelIndex) ? BodyScales[LevelIndex] : 1.f;
+	Summon.BodyScale = BodyScales.IsValidIndex(CurrentLevel - 1) ? BodyScales[FMath::Clamp(CurrentLevel, 1, 3) - 1] : 1.f;
 
 	switch (GlyphType)
 	{
@@ -146,14 +138,14 @@ void UC_Glyph_Terracotta::DoSpawn()
 		//冲撞泥偶：前方 6m 掷出，索敌 4/5/6m，冲撞 12m/s，伤害 10/12/9，无目标 2s 消失
 		Summon.Mode = EGlyphSummonMode::Charge;
 		Summon.Location = OwnerLocation + Forward * ChargeThrowDistance;
-		Summon.TargetSearchRadius = Level.ChargeSearchRadius;
+		Summon.TargetSearchRadius = Level->ChargeSearchRadius;
 		Summon.Damage = RunningConfiguration.Damage;
 		Summon.ChargeSpeed = ChargeSpeed;
 		Summon.IdleExpire = ChargeIdleExpire;
 		Summon.MaxHealth = ChargeMaxHealth;
 		//L3：首次撞击分裂 2 只小撞击（各 3 点、索敌 3m、待机 1.5s）
-		Summon.SplitCount = Level.SplitCount;
-		Summon.SplitDamage = Level.SplitDamage;
+		Summon.SplitCount = Level->SplitCount;
+		Summon.SplitDamage = Level->SplitDamage;
 		Summon.SplitSearchRadius = SplitSearchRadius;
 		Summon.SplitIdleExpire = SplitIdleExpire;
 		break;
@@ -166,7 +158,7 @@ void UC_Glyph_Terracotta::DoSpawn()
 		Summon.Location = OwnerLocation + Right * SideOffset;
 		Summon.TargetSearchRadius = TurretSearchRadius;
 		Summon.Damage = SpawnConfig.Damage;
-		Summon.Arms = FMath::Max(1, Level.Arms);
+		Summon.Arms = FMath::Max(1, Level->Arms);
 		Summon.Duration = RunningConfiguration.EffectTime > 0.f ? RunningConfiguration.EffectTime : 4.f;
 		Summon.VolleyInterval = TurretVolleyInterval;
 		Summon.ProjectileSpeed = SpawnConfig.FireSpeed > 0.f ? SpawnConfig.FireSpeed : TurretProjectileSpeed;
@@ -176,13 +168,13 @@ void UC_Glyph_Terracotta::DoSpawn()
 	}
 	case EGlyphType::MoveBase:
 	{
-		//嘲讽泥偶：生成在记录的施法起点（后翻结束后才生成，不卡玩家），生命 20/30/40，持续 3/4/5s，嘲讽半径 4m；L3 被摧毁爆炸 2m/5 点
+		//嘲讽泥偶：生成在记录的施法起点（后翻结束后才生成，不卡玩家），生命 20/30/40，持续 3/5s，嘲讽半径 4m；L3 被摧毁爆炸 2m/5 点
 		Summon.Mode = EGlyphSummonMode::Taunt;
 		Summon.Location = MoveStartLocation;
-		Summon.MaxHealth = Level.TauntMaxHealth;
+		Summon.MaxHealth = Level->TauntMaxHealth;
 		Summon.Duration = RunningConfiguration.EffectTime > 0.f ? RunningConfiguration.EffectTime : 3.f;
 		Summon.TauntRadius = TauntRadius;
-		if (Level.bTauntExplode)
+		if (Level->bTauntExplode)
 		{
 			Summon.ExplodeOnDeathRadius = TauntExplodeRadius;
 			Summon.ExplodeOnDeathDamage = TauntExplodeDamage;
@@ -241,28 +233,29 @@ void UC_Glyph_Terracotta::BaseEventReceived_Implementation(EBaseEventType EventT
 
 void UC_Glyph_Terracotta::SpawnVariantSummon(EGlyphType BaseSlot, const FGlyphEventContext& Context)
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
+	const FTerracottaLevelParams* Level = GetLevelParams(LevelParams);
+	if (!Level) return;
 	const FVector OwnerLocation = IsValid(Context.BaseGlyph) ? Context.BaseGlyph->GetOwnerLocation() : GetOwnerLocation();
 	const FVector Forward = IsValid(Context.BaseGlyph) ? Context.BaseGlyph->GetOwnerForward() : GetOwnerForward();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
 
 	FGlyphSummonParams Summon;
 	Summon.Forward = Forward;
-	Summon.Attribute = EGlyphAttribute::Soil;
+	Summon.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 	Summon.DamageEffect = DefaultDamageEffect;
-	Summon.BodyScale = BodyScales.IsValidIndex(LevelIndex) ? BodyScales[LevelIndex] : 1.f;
+	Summon.BodyScale = BodyScales.IsValidIndex(FMath::Clamp(CurrentLevel, 1, 3) - 1) ? BodyScales[FMath::Clamp(CurrentLevel, 1, 3) - 1] : 1.f;
 
 	if (BaseSlot == EGlyphType::AttackBase)
 	{
 		//变位·撞击：施放本位时身侧 1m；伤害 4/5/6、索敌 4/5/5m；L3 分裂 2×1（索敌 3m）
 		Summon.Mode = EGlyphSummonMode::Charge;
 		Summon.Location = OwnerLocation + Right * SideOffset;
-		Summon.TargetSearchRadius = VariantChargeSearchRadius.IsValidIndex(LevelIndex) ? VariantChargeSearchRadius[LevelIndex] : 400.f;
-		Summon.Damage = VariantChargeDamage.IsValidIndex(LevelIndex) ? VariantChargeDamage[LevelIndex] : 4.f;
+		Summon.TargetSearchRadius = Level->VariantChargeSearchRadius;
+		Summon.Damage = Level->VariantChargeDamage;
 		Summon.ChargeSpeed = ChargeSpeed;
 		Summon.IdleExpire = ChargeIdleExpire;
 		Summon.MaxHealth = ChargeMaxHealth;
-		Summon.SplitCount = VariantChargeSplitCount.IsValidIndex(LevelIndex) ? VariantChargeSplitCount[LevelIndex] : 0;
+		Summon.SplitCount = Level->VariantChargeSplitCount;
 		Summon.SplitDamage = VariantChargeSplitDamage;
 		Summon.SplitSearchRadius = SplitSearchRadius;
 		Summon.SplitIdleExpire = SplitIdleExpire;
@@ -273,8 +266,8 @@ void UC_Glyph_Terracotta::SpawnVariantSummon(EGlyphType BaseSlot, const FGlyphEv
 		Summon.Mode = EGlyphSummonMode::Turret;
 		Summon.Location = OwnerLocation + Right * SideOffset;
 		Summon.TargetSearchRadius = TurretSearchRadius;
-		Summon.Damage = VariantTurretDamage.IsValidIndex(LevelIndex) ? VariantTurretDamage[LevelIndex] : 4.f;
-		Summon.Arms = VariantTurretArms.IsValidIndex(LevelIndex) ? FMath::Max(1, VariantTurretArms[LevelIndex]) : 1;
+		Summon.Damage = Level->VariantTurretDamage;
+		Summon.Arms = FMath::Max(1, Level->VariantTurretArms);
 		Summon.Duration = 4.f;
 		Summon.VolleyInterval = TurretVolleyInterval;
 		Summon.ProjectileSpeed = TurretProjectileSpeed;
@@ -286,10 +279,10 @@ void UC_Glyph_Terracotta::SpawnVariantSummon(EGlyphType BaseSlot, const FGlyphEv
 		//变位·嘲讽：原点；生命 10/15/20、持续 2/3/4s、范围 3m；L3 被毁爆炸 2m/3 点
 		Summon.Mode = EGlyphSummonMode::Taunt;
 		Summon.Location = OwnerLocation;
-		Summon.MaxHealth = VariantTauntHealth.IsValidIndex(LevelIndex) ? VariantTauntHealth[LevelIndex] : 10.f;
-		Summon.Duration = VariantTauntDuration.IsValidIndex(LevelIndex) ? VariantTauntDuration[LevelIndex] : 2.f;
+		Summon.MaxHealth = Level->VariantTauntHealth;
+		Summon.Duration = Level->VariantTauntDuration;
 		Summon.TauntRadius = VariantTauntRadius;
-		if (LevelIndex == 2)
+		if (Level->bVariantTauntExplode)
 		{
 			Summon.ExplodeOnDeathRadius = TauntExplodeRadius;
 			Summon.ExplodeOnDeathDamage = VariantTauntExplodeDamage;

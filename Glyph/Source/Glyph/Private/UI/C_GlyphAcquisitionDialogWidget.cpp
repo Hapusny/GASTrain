@@ -1,6 +1,7 @@
 // D2-2：重复/满库获取弹窗；纯 C++ 控件树，不建 WBP
 
 #include "UI/C_GlyphAcquisitionDialogWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -80,11 +81,7 @@ void UC_GlyphAcquisitionDialogWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("刻印获取"), 20, FLinearColor::White, true);

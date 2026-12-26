@@ -1,6 +1,7 @@
 // D2-4：开局初始池选择界面
 
 #include "UI/C_GlyphInitialPoolWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -66,11 +67,7 @@ void UC_GlyphInitialPoolWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("选择初始刻印"), 22, FLinearColor(0.55f, 0.85f, 1.f), true);

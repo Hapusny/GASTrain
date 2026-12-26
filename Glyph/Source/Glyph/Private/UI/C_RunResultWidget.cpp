@@ -1,6 +1,7 @@
 // 流程控制：死亡/通关结算界面
 
 #include "UI/C_RunResultWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -62,11 +63,7 @@ void UC_RunResultWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("轮回终结"), 32, FLinearColor(0.9f, 0.12f, 0.12f), true);

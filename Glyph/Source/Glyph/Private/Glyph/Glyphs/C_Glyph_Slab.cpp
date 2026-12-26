@@ -2,6 +2,8 @@
 
 
 #include "Glyph/Glyphs/C_Glyph_Slab.h"
+#include "Character/C_BaseCharacter.h"
+#include "GlyphLog.h"
 
 UC_Glyph_Slab::UC_Glyph_Slab()
 {
@@ -16,23 +18,25 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 	//分级结构参数
 	LevelParams.SetNum(3);
 	LevelParams[0].GuardPercent = 0.25f; LevelParams[0].bCounterShield = false; LevelParams[0].bBlockShield = false;
+	LevelParams[0].VariantMoveSpeedRate = 0.90f; LevelParams[0].VariantDamageReduction = 0.f;  LevelParams[0].VariantDamageBonus = 0.10f; LevelParams[0].VariantRangeBonus = 100.f;
 	LevelParams[1].GuardPercent = 0.30f; LevelParams[1].bCounterShield = false; LevelParams[1].bBlockShield = false;
+	LevelParams[1].VariantMoveSpeedRate = 0.88f; LevelParams[1].VariantDamageReduction = 0.f;  LevelParams[1].VariantDamageBonus = 0.12f; LevelParams[1].VariantRangeBonus = 150.f;
 	LevelParams[2].GuardPercent = 0.35f; LevelParams[2].bCounterShield = true;  LevelParams[2].bBlockShield = true;
+	LevelParams[2].VariantMoveSpeedRate = 0.85f; LevelParams[2].VariantDamageReduction = 0.15f; LevelParams[2].VariantDamageBonus = 0.15f; LevelParams[2].VariantRangeBonus = 200.f;
 
 	auto MakeAttack = [](float Damage)
 	{
 		FGlyphConfigurationContext Ctx;
-		Ctx.Damage = Damage;                                    //盾击伤害 10/12/15
+		Ctx.Damage = Damage;                                    //盾击伤害 12/14/18
 		Ctx.DamageAttribute = EGlyphAttribute::Soil;
 		Ctx.CollisionSize = FVector(300.f, 150.f, 150.f);      //前方盾击范围 3m（变位 +1/1.5/2m 改 X）
-		Ctx.EffectTime = 0.5f;
 		return Ctx;
 	};
 	auto MakeCounter = [](float Cooldown, float Damage, float Radius, float Window)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.Damage = Damage;                                    //反击 15/18/22
+		Ctx.Damage = Damage;                                    //反击 18/21/26
 		Ctx.DamageAttribute = EGlyphAttribute::Soil;
 		Ctx.CollisionSize = FVector(Radius, Radius, Radius);   //盾反半径 2/2.5/3m（X = 半径）
 		Ctx.EffectTime = Window;                                //盾反窗口 1.5/2/2.5s
@@ -42,9 +46,7 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Soil;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.EffectTime = Window;                                //格挡窗口 1.5/2/2.5s
+		Ctx.EffectTime = Window;                                //格挡窗口 2/2.5/3s
 		return Ctx;
 	};
 
@@ -115,34 +117,47 @@ void UC_Glyph_Slab::ActivateGlyph()
 
 FGlyphConfigurationContext UC_Glyph_Slab::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
-	//变位：动作 / 移速 −10/12/15%、伤害 +10/12/15%、范围 +1/1.5/2m；L3 额外减伤 15%（按变位自身等级，§5.3.8）
-	//生成物同样受影响：速度 / 体积 ×(1+Rate)、射程 +1/1.5/2m
-	static const float Rates[3] = { 0.10f, 0.12f, 0.15f };
-	static const float RangeBonus[3] = { 100.f, 150.f, 200.f };
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const float Rate = Rates[LevelIndex];
+	//变位：执行期配置修正——伤害 +10/12/15%、范围 +1/1.5/2m（生成物同步：速度 / 体积 ×(1+Rate)、射程 +RangeBonus）
+	//移速降低与 L3 额外减伤属于常驻槽位效果，见 ApplySlotEffect（不随执行结束移除）
+	const FSlabLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return Context;
 
-	Context.MontageRate *= (1.f - Rate);
-	Context.MoveSpeedRate *= (1.f - Rate);
+	const float Rate = Params->VariantDamageBonus;
 	Context.Damage *= (1.f + Rate);
-	Context.CollisionSize.X += RangeBonus[LevelIndex];
+	Context.CollisionSize.X += Params->VariantRangeBonus;
 	Context.SpawnActorContext.FireSpeed *= (1.f + Rate);
 	Context.SpawnActorContext.Size *= (1.f + Rate);
-	Context.SpawnActorContext.Range += RangeBonus[LevelIndex];
-	if (LevelIndex == 2)
-	{
-		Context.DamageReductionBonus += 0.15f;
-	}
+	Context.SpawnActorContext.Range += Params->VariantRangeBonus;
 	return Context;
+}
+
+void UC_Glyph_Slab::ApplySlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter)
+{
+	//变位槽效果：位于任意变位槽期间移速 ×0.90/0.88/0.85；L3 额外常驻减伤 15%
+	const bool bVariantSlot = SlotType == EGlyphType::AttackVariant || SlotType == EGlyphType::SkillVariant || SlotType == EGlyphType::MoveVariant;
+	if (!bVariantSlot || !IsValid(OwnerCharacter)) return;
+	const FSlabLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
+
+	OwnerCharacter->AddMoveSpeedModifier(this, Params->VariantMoveSpeedRate, 0.f);
+	if (Params->VariantDamageReduction > 0.f)
+	{
+		OwnerCharacter->AddDamageReductionModifier(this, Params->VariantDamageReduction);
+	}
+	UE_LOG(LogGlyph, Log, TEXT("Slot effect: Slab (%s) MoveSpeed x%.2f Reduction +%.2f"),
+		*GetGlyphID().ToString(), Params->VariantMoveSpeedRate, Params->VariantDamageReduction);
+}
+
+void UC_Glyph_Slab::RemoveSlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter)
+{
+	if (!IsValid(OwnerCharacter)) return;
+	OwnerCharacter->RemoveMoveSpeedModifiers(this);
+	OwnerCharacter->RemoveDamageReductionModifiers(this);
 }
 
 void UC_Glyph_Slab::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 {
-	if (Event.EventName == FName(TEXT("Begin")))
-	{
-		ApplyVariantMoveSpeed();
-	}
-	else if (Event.EventName == FName(TEXT("Guard")))
+	if (Event.EventName == FName(TEXT("Guard")))
 	{
 		DoGuardStart();
 	}
@@ -160,15 +175,6 @@ void UC_Glyph_Slab::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 	}
 }
 
-void UC_Glyph_Slab::ApplyVariantMoveSpeed()
-{
-	//变位改写的移速倍率：执行期间生效，执行结束由清理自动移除
-	if (!FMath::IsNearlyEqual(RunningConfiguration.MoveSpeedRate, 1.f))
-	{
-		SetMoveSpeedRate(RunningConfiguration.MoveSpeedRate, 0.f);
-	}
-}
-
 void UC_Glyph_Slab::ClearGuard()
 {
 	if (AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
@@ -182,10 +188,9 @@ void UC_Glyph_Slab::DoGuardStart()
 	AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter();
 	if (!IsValid(OwnerCharacter)) return;
 
-	//持盾：减伤 = 分级比例 + 变位额外减伤（DamageReductionBonus）；最长 2s
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const float BasePercent = LevelParams.IsValidIndex(LevelIndex) ? LevelParams[LevelIndex].GuardPercent : 0.2f;
-	const float TotalPercent = FMath::Clamp(BasePercent + RunningConfiguration.DamageReductionBonus, 0.f, 1.f);
+	//持盾：减伤 = 分级比例；最长 2s
+	const FSlabLevelParams* Params = GetLevelParams(LevelParams);
+	const float TotalPercent = FMath::Clamp(Params ? Params->GuardPercent : 0.2f, 0.f, 1.f);
 	ApplyGuard(OwnerCharacter, TotalPercent, GuardMaxDuration);
 }
 

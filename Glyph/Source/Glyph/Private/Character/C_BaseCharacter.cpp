@@ -4,9 +4,7 @@
 #include "Character/C_BaseCharacter.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Glyph/C_GlyphBase.h"
-#include "Glyph/C_TravelEventComponent.h"
 #include "AbilitySystemComponent.h"
-#include "Ability/C_Tags.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -16,7 +14,6 @@ AC_BaseCharacter::AC_BaseCharacter()
 {
 	//12 枚：状态层移速结算需要 Tick（玩家/小怪/刻印怪都走基类 Tick）
 	PrimaryActorTick.bCanEverTick = true;
-	TravelEventComponent = CreateDefaultSubobject<UC_TravelEventComponent>("TravelEventComponent");
 }
 
 UAbilitySystemComponent* AC_BaseCharacter::GetAbilitySystemComponent() const
@@ -71,6 +68,10 @@ void AC_BaseCharacter::Tick(float DeltaSeconds)
 	}
 
 	PurgeExpiredStatuses();
+	DamageReductionModifiers.RemoveAll([](const FGlyphDamageReductionModifier& Modifier)
+	{
+		return Modifier.Source.IsStale();
+	});
 	const float Slow = FMath::Clamp(GetStatusValue(EGlyphStatusType::Slow), 0.f, 1.f);
 	const bool bRooted = HasStatus(EGlyphStatusType::Root);
 	const float Speed = bRooted ? 0.f : BaseWalkSpeed * (1.f - Slow) * GetMoveSpeedRateMultiplier();
@@ -173,10 +174,9 @@ void AC_BaseCharacter::SetTaunt(AActor* TauntActor, float Duration)
 	Entry.SourceActor = TauntActor;
 }
 
-void AC_BaseCharacter::SetInvisible(float Duration, UC_GlyphBase* SourceGlyph, int32 SourceLevel)
+void AC_BaseCharacter::SetInvisible(float Duration, int32 SourceLevel)
 {
 	FGlyphStatusEntry& Entry = AddOrRefreshStatus(EGlyphStatusType::Invisible, 0.f, Duration);
-	Entry.SourceGlyph = SourceGlyph;
 	Entry.SourceLevel = SourceLevel;
 }
 
@@ -198,13 +198,6 @@ AActor* AC_BaseCharacter::GetTaunter() const
 	return Entry ? Entry->SourceActor.Get() : nullptr;
 }
 
-UC_GlyphBase* AC_BaseCharacter::GetInvisibleSourceGlyph() const
-{
-	PurgeExpiredStatuses();
-	const FGlyphStatusEntry* Entry = StatusEntries.Find(EGlyphStatusType::Invisible);
-	return Entry ? Entry->SourceGlyph.Get() : nullptr;
-}
-
 int32 AC_BaseCharacter::GetInvisibleSourceLevel() const
 {
 	PurgeExpiredStatuses();
@@ -221,26 +214,14 @@ FVector AC_BaseCharacter::GetBlindDirection() const
 
 bool AC_BaseCharacter::IsDamageImmune() const
 {
-	if (HasStatus(EGlyphStatusType::DamageImmune)) return true;
-
-	//旧 8 枚 BP 兼容：GE_Block 授予的 CTags.States.Buffs.Block 视为免伤（旧 BP 退出后删除）
-	const UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	return IsValid(ASC) && ASC->HasMatchingGameplayTag(CTags::States::Buffs::Block);
+	return HasStatus(EGlyphStatusType::DamageImmune);
 }
 
 float AC_BaseCharacter::GetIncomingDamageMultiplier() const
 {
 	const float Vulnerable = FMath::Max(0.f, GetStatusValue(EGlyphStatusType::Wet));
-	const float Guard = FMath::Clamp(GetStatusValue(EGlyphStatusType::Guard), 0.f, 1.f);
-	float Multiplier = (1.f + Vulnerable) * (1.f - Guard);
-
-	//旧 8 枚 BP 兼容：GE_DamageReduction 授予的标签按 Guard 40% 计入（旧 BP 退出后删除）
-	const UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	if (IsValid(ASC) && ASC->HasMatchingGameplayTag(CTags::States::Buffs::DamageReduction))
-	{
-		Multiplier *= 0.6f;
-	}
-	return FMath::Max(0.f, Multiplier);
+	const float Guard = FMath::Clamp(GetStatusValue(EGlyphStatusType::Guard) + GetDamageReductionModifierTotal(), 0.f, 1.f);
+	return FMath::Max(0.f, (1.f + Vulnerable) * (1.f - Guard));
 }
 
 void AC_BaseCharacter::NotifyDamageReceived(float RawDamage, float FinalDamage)
@@ -307,7 +288,6 @@ void AC_BaseCharacter::AddShield(float Amount, float Duration, float Cap)
 		NewAmount = FMath::Min(NewAmount, Cap);
 	}
 	ShieldAmount = FMath::Max(0.f, NewAmount);
-	ShieldCap = FMath::Max(0.f, Cap);
 	ShieldExpireTime = (Duration > 0.f && IsValid(World)) ? Now + Duration : 0.0;
 }
 
@@ -381,6 +361,35 @@ float AC_BaseCharacter::GetMoveSpeedRateMultiplier()
 		Rate *= FMath::Max(0.f, Modifier.Rate);
 	}
 	return Rate;
+}
+
+//---- 槽位效果：常驻减伤修饰 ----
+
+void AC_BaseCharacter::AddDamageReductionModifier(const UObject* Source, float Fraction)
+{
+	RemoveDamageReductionModifiers(Source);
+	FGlyphDamageReductionModifier Modifier;
+	Modifier.Source = Source;
+	Modifier.Fraction = FMath::Clamp(Fraction, 0.f, 1.f);
+	if (Modifier.Fraction > 0.f) DamageReductionModifiers.Add(Modifier);
+}
+
+void AC_BaseCharacter::RemoveDamageReductionModifiers(const UObject* Source)
+{
+	DamageReductionModifiers.RemoveAll([Source](const FGlyphDamageReductionModifier& Modifier)
+	{
+		return Modifier.Source.Get() == Source;
+	});
+}
+
+float AC_BaseCharacter::GetDamageReductionModifierTotal() const
+{
+	float Total = 0.f;
+	for (const FGlyphDamageReductionModifier& Modifier : DamageReductionModifiers)
+	{
+		if (!Modifier.Source.IsStale()) Total += Modifier.Fraction;
+	}
+	return FMath::Clamp(Total, 0.f, 1.f);
 }
 
 //---- 12 枚：击退 / 牵引位移 ----

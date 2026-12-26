@@ -1,6 +1,7 @@
 // D2-6：刻印详情面板（等级/词条/位置/融合状态）
 
 #include "UI/C_GlyphDetailWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Algo/Sort.h"
 #include "Blueprint/WidgetTree.h"
@@ -150,11 +151,7 @@ void UC_GlyphDetailWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("刻印详情"), 16, FLinearColor(0.55f, 0.85f, 1.f), true);

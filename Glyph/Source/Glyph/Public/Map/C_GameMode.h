@@ -7,11 +7,9 @@
 #include "Math/RandomStream.h"
 #include "Map/C_GameFlow.h"
 #include "Map/C_PheromoneData.h"
-#include "C_Pheromone.h"
 #include "C_GameMode.generated.h"
 
 class AC_EnemyBase;
-class AC_EnemyCharacter;
 class AC_GlyphMonsterCharacter;
 class APostProcessVolume;
 class ATargetPoint;
@@ -29,7 +27,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FEpiphanyEnded);
 //D2-4：初始池选择完成（所选刻印已入库；2026-12-24 起不再随机附带 3 枚）
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FInitialPoolResolved);
 
-//D2-4：初始池配置项；UnlockResonance=0 表示默认可用，>0 为总残响解锁阈值
+//D2-4：初始池配置项；UnlockResonance=0 表示默认可用，>0 为该刻印自身残响解锁阈值
 USTRUCT(BlueprintType)
 struct FGlyphInitialPoolEntry
 {
@@ -196,9 +194,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|GameMode|Meta")
 	bool AreHintsSeen() const;
 
-	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
-	void MarkHintsSeen();
-
 	//D2-4：开局初始池；UI 调用 Begin 显示，选择后 Confirm 入库
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Meta")
 	bool BeginInitialPoolSelection();
@@ -236,13 +231,6 @@ public:
 	//D1-2：流程配置检查，供 Glyph.Validate 使用
 	bool ValidateFlowConfig(TArray<FString>& OutWarnings) const;
 
-	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
-	AC_EnemyCharacter* SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorClass,FVector Location, TArray<float>Values, TMap<TSubclassOf<UC_GlyphBase>, float>GlyphPool);
-
-	//D1-3：不再生成死亡点 Actor；字段保留以兼容现有 BP 默认值，D4 清理
-	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Pheromone")
-	TSubclassOf<AC_Pheromone> PheromoneClass;
-
 	//D1-3：击杀归属；仅小怪波击杀计入 GameState 账户（元素 + 刻印 + 放置槽）
 	void AddPheromoneForKill(const FGlyphKillSource& KillSource);
 
@@ -258,9 +246,6 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "C|GameMode|Pheromone")
 	FPheromoneData AbsorbedPheromone;
 
-	UFUNCTION(BlueprintPure, Category = "C|GameMode|Pheromone")
-	FPheromoneData GetAbsorbedPheromone() const { return AbsorbedPheromone; }
-
 	//D1-4：调试用，强制后续 Boss 抽取体型；Glyph.BossSize 调用
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Boss")
 	void SetForcedBossSize(EBossSize Size);
@@ -271,9 +256,6 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Boss")
 	void ClearForcedBossSize();
-
-	UFUNCTION(BlueprintPure, Category = "C|GameMode|Boss")
-	EBossSize GetLastBossSize() const { return LastBossSize; }
 
 	UFUNCTION(BlueprintCallable, Category = "C|GameMode|Enemy")
 	int32 GetEnemyCount()const;
@@ -303,10 +285,6 @@ protected:
 	//D1-2：小怪刻印数量权重；索引 i 对应 i+1 枚，默认全 6 枚
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	TArray<float> MobGlyphLevelWeights;
-
-	//已废弃：D1-4 起 Boss 刻印数量/槽位由体型决定，本字段不再读取；保留避免 BP 默认值丢失告警，D4 清理
-	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
-	int32 BossGlyphLevel = 6;
 
 	//D1-4：Boss 刻印抽取时，元素对应信息素 >0 的刻印权重倍率
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
@@ -391,23 +369,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Flow")
 	float MobEpiphanyChance = 0.05f;
 
-	//D2-4：初始池选项；为空时按 GlyphWeightPool 自动生成（元素均衡默认 3 + 排序解锁）
+	//D2-4：初始池选项（默认四元素四选一 + 其余按各自残响 5 解锁）
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
 	TArray<FGlyphInitialPoolEntry> InitialPoolEntries;
-
-	//D2-4：默认选项数量（阈值=0）；超出部分按 InitialPoolUnlockThresholds 解锁
-	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
-	int32 InitialPoolDefaultCount = 3;
-
-	//D2-4：总残响解锁阈值，按升序对应剩余选项
-	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
-	TArray<int32> InitialPoolUnlockThresholds = { 1, 3 };
 
 	//D2-4：元进度存档槽位
 	UPROPERTY(EditDefaultsOnly, Category = "C|GameMode|Meta")
 	FString MetaSaveSlotName = TEXT("GlyphMeta");
 
 private:
+	//结算后重载当前关卡：bStartLoop=true 带 StartLoop=1 直接开局，false 回到 StartScreen
+	bool ReloadCurrentLevel(bool bStartLoop, const TCHAR* Context);
+
 	//D1-1：计数覆盖小怪与刻印怪
 	TArray<TWeakObjectPtr<AC_EnemyBase>>Enemys;
 
@@ -439,9 +412,7 @@ private:
 
 	TWeakObjectPtr<ATargetPoint> ArenaCenterPoint;
 
-	//D1-4：最近一次 Boss 体型与调试强制体型
-	EBossSize LastBossSize = EBossSize::Small;
-
+	//D1-4：调试强制体型
 	bool bHasForcedBossSize = false;
 
 	EBossSize ForcedBossSize = EBossSize::Small;

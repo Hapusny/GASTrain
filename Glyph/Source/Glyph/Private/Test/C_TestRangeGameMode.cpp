@@ -142,17 +142,15 @@ AC_TargetDummy* AC_TestRangeGameMode::SpawnDummyAt(const FTransform& Transform)
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	AC_TargetDummy* Dummy = World->SpawnActor<AC_TargetDummy>(Class, Transform, SpawnParameters);
-	CurrentDummy = Dummy;
 	return Dummy;
 }
 
-AC_TargetDummy* AC_TestRangeGameMode::SpawnExtraDummy(float HealthOverride)
+bool AC_TestRangeGameMode::ComputeRingSpawnTransform(int32 Index, FTransform& OutTransform) const
 {
 	UWorld* World = GetWorld();
-	UClass* Class = DummyClass ? DummyClass.Get() : AC_TargetDummy::StaticClass();
-	if (!IsValid(World) || !IsValid(Class))return nullptr;
+	if (!IsValid(World))return false;
 
-	//以玩家前方为圆心呈环形排布：6 只一圈，每多一圈半径 +ExtraDummyRingSpacing
+	//以玩家前方 TestSpawnAhead 为圆心呈环形排布：6 只一圈，每多一圈半径 +TestRingSpacing
 	FVector Forward = FVector::ForwardVector;
 	FVector Center = DummyFallbackLocation;
 	if (const APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
@@ -166,19 +164,31 @@ AC_TargetDummy* AC_TestRangeGameMode::SpawnExtraDummy(float HealthOverride)
 				? FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f).Vector()
 				: FVector::ForwardVector;
 		}
-		Center = PlayerPawn->GetActorLocation() + Forward * ExtraDummySpawnAhead;
+		Center = PlayerPawn->GetActorLocation() + Forward * TestSpawnAhead;
 	}
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
 
-	const int32 Index = ExtraDummySpawnIndex++;
 	const int32 Ring = Index / 6;
 	const int32 SlotInRing = Index % 6;
 	const float AngleRad = FMath::DegreesToRadians(SlotInRing * 60.f);
-	const float Radius = ExtraDummyRingRadius + Ring * ExtraDummyRingSpacing;
+	const float Radius = TestRingRadius + Ring * TestRingSpacing;
 	const FVector Requested = Center + Right * (FMath::Cos(AngleRad) * Radius) + Forward * (FMath::Sin(AngleRad) * Radius);
 
 	const FVector Location = ResolveDummySpawnLocation(Requested);
-	const FTransform Transform(FRotator(0.f, Forward.Rotation().Yaw, 0.f), Location);
+	OutTransform = FTransform(FRotator(0.f, Forward.Rotation().Yaw, 0.f), Location);
+	return true;
+}
+
+AC_TargetDummy* AC_TestRangeGameMode::SpawnExtraDummy(float HealthOverride)
+{
+	UWorld* World = GetWorld();
+	UClass* Class = DummyClass ? DummyClass.Get() : AC_TargetDummy::StaticClass();
+	if (!IsValid(World) || !IsValid(Class))return nullptr;
+
+	const int32 Index = ExtraDummySpawnIndex++;
+	FTransform Transform;
+	if (!ComputeRingSpawnTransform(Index, Transform))return nullptr;
+	const FVector Location = Transform.GetLocation();
 
 	//延迟生成：在 BeginPlay（属性初始化）前写入血量 / 不重生 / 配色
 	AC_TargetDummy* Dummy = World->SpawnActorDeferred<AC_TargetDummy>(Class, Transform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -243,33 +253,11 @@ AC_SmallMobCharacter* AC_TestRangeGameMode::SpawnTestMob(ESmallMobAttackMode Mod
 	default: break;
 	}
 
-	//以玩家前方为圆心环形布点（6 只一圈，每多一圈半径 +TestMobRingSpacing），与生成靶子一致
-	FVector Forward = FVector::ForwardVector;
-	FVector Center = DummyFallbackLocation;
-	if (const APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
-	{
-		Forward = PlayerPawn->GetActorForwardVector();
-		Forward.Z = 0.f;
-		if (!Forward.Normalize())
-		{
-			const AController* Controller = PlayerPawn->GetController();
-			Forward = IsValid(Controller)
-				? FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f).Vector()
-				: FVector::ForwardVector;
-		}
-		Center = PlayerPawn->GetActorLocation() + Forward * TestMobSpawnAhead;
-	}
-	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
-
+	//环形布点与生成靶子共用（6 只一圈）
 	const int32 Index = TestMobSpawnIndex++;
-	const int32 Ring = Index / 6;
-	const int32 SlotInRing = Index % 6;
-	const float AngleRad = FMath::DegreesToRadians(SlotInRing * 60.f);
-	const float Radius = TestMobRingRadius + Ring * TestMobRingSpacing;
-	const FVector Requested = Center + Right * (FMath::Cos(AngleRad) * Radius) + Forward * (FMath::Sin(AngleRad) * Radius);
-
-	const FVector Location = ResolveDummySpawnLocation(Requested);
-	const FTransform Transform(FRotator(0.f, Forward.Rotation().Yaw, 0.f), Location);
+	FTransform Transform;
+	if (!ComputeRingSpawnTransform(Index, Transform))return nullptr;
+	const FVector Location = Transform.GetLocation();
 
 	AC_SmallMobCharacter* Mob = World->SpawnActorDeferred<AC_SmallMobCharacter>(MobClass, Transform, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
 	if (!IsValid(Mob))
@@ -357,7 +345,3 @@ void AC_TestRangeGameMode::RespawnDummy()
 		*PendingRespawnLocation.ToCompactString(), KillCount);
 }
 
-AC_TargetDummy* AC_TestRangeGameMode::GetCurrentDummy() const
-{
-	return CurrentDummy.Get();
-}

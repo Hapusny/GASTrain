@@ -24,21 +24,7 @@ namespace CTags {
 		UE_DEFINE_GAMEPLAY_TAG_COMMENT(Move, "Tags.Cooldown.Move", "Cooldown tag for the Move slot");
 	}
 
-	namespace States
-	{
-		namespace Buffs
-		{
-			UE_DEFINE_GAMEPLAY_TAG_COMMENT(DamageReduction, "CTags.States.Buffs.DamageReduction", "Tag for Buff DamageReduction");
-			UE_DEFINE_GAMEPLAY_TAG_COMMENT(Block, "CTags.States.Buffs.Block", "Tag for Buff Block");
-		}
-
-		namespace Debuffs
-		{
-
-		}
-	}
-
-	namespace Datas 
+	namespace Datas
 	{
 		namespace Elements
 		{

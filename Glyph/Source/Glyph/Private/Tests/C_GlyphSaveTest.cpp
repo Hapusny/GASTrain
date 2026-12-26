@@ -44,7 +44,7 @@ bool FGlyphSaveRoundTripTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("FireScar resonance round-trips"), Loaded->GetResonance(FName(TEXT("FireScar"))), 2);
 	TestEqual(TEXT("Dewdrop resonance round-trips"), Loaded->GetResonance(FName(TEXT("Dewdrop"))), 1);
 	TestEqual(TEXT("total resonance"), Loaded->GetTotalResonance(), 3);
-	TestTrue(TEXT("unlocked initial pool preserved"), Loaded->IsUnlockedForInitialPool(FName(TEXT("Gravel"))));
+	TestTrue(TEXT("unlocked initial pool preserved"), Loaded->UnlockedInitialPool.Contains(FName(TEXT("Gravel"))));
 	TestTrue(TEXT("hints seen preserved"), Loaded->bHintsSeen);
 
 	CleanupTestSave();

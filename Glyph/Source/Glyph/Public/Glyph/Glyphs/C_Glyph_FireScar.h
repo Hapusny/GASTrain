@@ -25,6 +25,10 @@ struct FFireScarLevelParams
 	//位移：沿突刺路径生成剑痕场
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|FireScar")
 	bool bTrailField = false;
+
+	//变位：命中挂灼烧层数（1 / 2 / 4）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|FireScar")
+	int32 VariantFireDOTStacks = 1;
 };
 
 /**
@@ -44,10 +48,6 @@ public:
 
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
 	virtual void BaseEventReceived_Implementation(EBaseEventType EventType, const FGlyphEventContext& Context) override;
-
-	//变位：命中挂灼烧层数（按变位等级 1/2/4）
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|FireScar")
-	TArray<int32> VariantFireDOTStacks;
 
 	//灼烧 DOT GE（默认 GE_FireDOT）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Glyph|FireScar")

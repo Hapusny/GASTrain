@@ -2,6 +2,7 @@
 
 
 #include "UI/C_CombatHUDWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Ability/C_AttributeSet.h"
 #include "Ability/C_Tags.h"
@@ -548,11 +549,7 @@ void UC_CombatHUDWidget::RefreshPheromoneRow(const AC_GameState* GameState, EGly
 
 UTextBlock* UC_CombatHUDWidget::CreateLabel(const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 {
-	UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-	Label->SetText(FText::FromString(Text));
-	Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-	Label->SetColorAndOpacity(FSlateColor(Color));
-	return Label;
+	return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 }
 
 UProgressBar* UC_CombatHUDWidget::AddBarRow(UVerticalBox* Column, const FString& Label, const FLinearColor& LabelColor,

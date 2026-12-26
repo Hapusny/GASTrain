@@ -103,7 +103,7 @@ private:
 	void DoLeap();
 	void DoLeapFire();
 	void FireBeaconMissile();
-	FGlyphProjectileParams MakeBulletParams(const FGlyphSpawnActorContext& SpawnConfig) const;
+	FGlyphProjectileParams MakeBulletParams() const;
 
 	int32 BeaconStacks = 0;
 	double BeaconStackExpireTime = 0.0;

@@ -23,6 +23,10 @@ struct FRiftLevelParams
 	//技能：每段间隔（秒；同时作为时间轴 Interval）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Rift")
 	float StageInterval = 0.33f;
+
+	//变位：无视抗性概率（0.10 / 0.12 / 0.15）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Rift")
+	float VariantIgnoreResistanceChance = 0.10f;
 };
 
 /**

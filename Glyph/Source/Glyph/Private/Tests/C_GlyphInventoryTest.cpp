@@ -8,25 +8,10 @@
 #include "Glyph/C_GlyphInventoryComponent.h"
 #include "Tests/C_GlyphInventoryTestListener.h"
 #include "Tests/C_GlyphTestVariant.h"
+#include "Tests/C_GlyphTestFixtures.h"
 
 namespace
 {
-	const TCHAR* const TestGlyphPaths[] = {
-		TEXT("/Game/Game/Glyph/FireScar/BP_C_G_FireScar.BP_C_G_FireScar_C"),
-		TEXT("/Game/Game/Glyph/EmberShard/BP_C_G_EmberShard.BP_C_G_EmberShard_C"),
-		TEXT("/Game/Game/Glyph/Dewdrop/BP_C_G_Dewdrop.BP_C_G_Dewdrop_C"),
-		TEXT("/Game/Game/Glyph/Soak/BP_C_G_Soak.BP_C_G_Soak_C"),
-		TEXT("/Game/Game/Glyph/Zephyr/BP_C_G_Zephyr.BP_C_G_Zephyr_C"),
-		TEXT("/Game/Game/Glyph/Rift/BP_C_G_Rift.BP_C_G_Rift_C"),
-		TEXT("/Game/Game/Glyph/Slab/BP_C_G_Slab.BP_C_G_Slab_C"),
-		TEXT("/Game/Game/Glyph/Gravel/BP_C_G_Gravel.BP_C_G_Gravel_C"),
-	};
-
-	UClass* LoadTestGlyphClass(const TCHAR* Path)
-	{
-		return LoadClass<UC_GlyphBase>(nullptr, Path);
-	}
-
 	UC_GlyphInventoryComponent* MakeTestInventory(UC_GlyphInventoryTestListener*& OutListener)
 	{
 		UC_GlyphInventoryComponent* Inventory = NewObject<UC_GlyphInventoryComponent>(
@@ -43,6 +28,11 @@ namespace
 		return Inventory;
 	}
 
+	UC_GlyphInventoryComponent* MakeTestInventoryNoListener()
+	{
+		return NewObject<UC_GlyphInventoryComponent>(GetTransientPackage(), NAME_None, RF_Transient);
+	}
+
 	FGlyphAffix MakeTestAffix(EGlyphAffixType Type, float Value, int32 Tier = 2)
 	{
 		FGlyphAffix Affix;
@@ -54,10 +44,9 @@ namespace
 
 	bool LoadAllTestClasses(FAutomationTestBase& Test, TArray<UClass*>& OutClasses)
 	{
-		for (const TCHAR* Path : TestGlyphPaths)
+		for (UClass* GlyphClass : GlyphTestFixtures::AllGlyphClasses())
 		{
-			UClass* GlyphClass = LoadTestGlyphClass(Path);
-			if (!Test.TestTrue(FString::Printf(TEXT("load glyph class %s"), Path), IsValid(GlyphClass)))
+			if (!Test.TestTrue(FString::Printf(TEXT("resolve glyph class %s"), *GetNameSafe(GlyphClass)), IsValid(GlyphClass)))
 			{
 				return false;
 			}
@@ -78,16 +67,18 @@ bool FGlyphInventoryCapacityTest::RunTest(const FString& Parameters)
 	UC_GlyphInventoryComponent* Inventory = MakeTestInventory(Listener);
 	if (!TestTrue(TEXT("inventory created"), IsValid(Inventory)))return false;
 
-	for (UClass* GlyphClass : Classes)
+	const int32 Capacity = UC_GlyphInventoryComponent::MaxGlyphInventorySize;
+	for (int32 Index = 0; Index < Capacity && Index < Classes.Num(); ++Index)
 	{
+		UClass* GlyphClass = Classes[Index];
 		TestTrue(FString::Printf(TEXT("add %s"), *GetNameSafe(GlyphClass)),
 			IsValid(Inventory->AddGlyph(GlyphClass)));
 	}
-	TestEqual(TEXT("count after 8 adds"), Inventory->GetGlyphCount(), 8);
+	TestEqual(TEXT("count after capacity adds"), Inventory->GetGlyphCount(), Capacity);
 
-	TestNull(TEXT("9th distinct glyph rejected"), Inventory->AddGlyph(UC_GlyphTestVariant::StaticClass()));
+	TestNull(TEXT("next distinct glyph rejected"), Inventory->AddGlyph(Classes.IsValidIndex(Capacity) ? Classes[Capacity] : UC_GlyphTestVariant::StaticClass()));
 	TestNull(TEXT("duplicate GlyphID rejected"), Inventory->AddGlyph(Classes[0]));
-	TestEqual(TEXT("count unchanged after rejections"), Inventory->GetGlyphCount(), 8);
+	TestEqual(TEXT("count unchanged after rejections"), Inventory->GetGlyphCount(), Capacity);
 
 	return true;
 }
@@ -96,9 +87,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphInventoryDuplicateTest, "Glyph.Inventory.
 
 bool FGlyphInventoryDuplicateTest::RunTest(const FString& Parameters)
 {
-	UClass* FireScarClass = LoadTestGlyphClass(TestGlyphPaths[0]);
-	UClass* EmberShardClass = LoadTestGlyphClass(TestGlyphPaths[1]);
-	if (!TestTrue(TEXT("glyph classes loaded"), IsValid(FireScarClass) && IsValid(EmberShardClass)))return false;
+	UClass* FireScarClass = UC_Glyph_FireScar::StaticClass();
+	UClass* EmberShardClass = UC_Glyph_EmberShard::StaticClass();
 
 	UC_GlyphInventoryTestListener* Listener = nullptr;
 	UC_GlyphInventoryComponent* Inventory = MakeTestInventory(Listener);
@@ -168,11 +158,12 @@ bool FGlyphInventoryFullTest::RunTest(const FString& Parameters)
 	UC_GlyphInventoryComponent* Inventory = MakeTestInventory(Listener);
 	if (!TestTrue(TEXT("inventory created"), IsValid(Inventory) && IsValid(Listener)))return false;
 
-	for (UClass* GlyphClass : Classes)
+	const int32 Capacity = UC_GlyphInventoryComponent::MaxGlyphInventorySize;
+	for (int32 Index = 0; Index < Capacity && Index < Classes.Num(); ++Index)
 	{
-		Inventory->AddGlyph(GlyphClass);
+		Inventory->AddGlyph(Classes[Index]);
 	}
-	TestEqual(TEXT("inventory filled"), Inventory->GetGlyphCount(), 8);
+	TestEqual(TEXT("inventory filled"), Inventory->GetGlyphCount(), Capacity);
 
 	TArray<FGlyphAffix> Affixes;
 	Affixes.Add(MakeTestAffix(EGlyphAffixType::EffectTime, 0.12f, 3));
@@ -180,11 +171,11 @@ bool FGlyphInventoryFullTest::RunTest(const FString& Parameters)
 	//满库：取消不产生残响
 	const EGlyphAcquireResult FullResult = Inventory->RequestAcquireGlyph(UC_GlyphTestVariant::StaticClass(), 1, Affixes);
 	TestTrue(TEXT("full request pending"), FullResult == EGlyphAcquireResult::PendingFull);
-	TestEqual(TEXT("count unchanged on full"), Inventory->GetGlyphCount(), 8);
+	TestEqual(TEXT("count unchanged on full"), Inventory->GetGlyphCount(), Capacity);
 
 	Inventory->CancelPendingAcquisition();
 	TestFalse(TEXT("pending cleared after cancel"), Inventory->HasPendingAcquisition());
-	TestEqual(TEXT("count after cancel"), Inventory->GetGlyphCount(), 8);
+	TestEqual(TEXT("count after cancel"), Inventory->GetGlyphCount(), Capacity);
 	TestEqual(TEXT("cancel produces no resonance"), Listener->ResonanceCount, 0);
 
 	//满库：舍弃一枚（含槽位清理）后入库
@@ -199,7 +190,7 @@ bool FGlyphInventoryFullTest::RunTest(const FString& Parameters)
 	Inventory->ResolvePendingDiscard(DiscardTarget);
 
 	TestFalse(TEXT("pending cleared after discard"), Inventory->HasPendingAcquisition());
-	TestEqual(TEXT("count after discard"), Inventory->GetGlyphCount(), 8);
+	TestEqual(TEXT("count after discard"), Inventory->GetGlyphCount(), Capacity);
 	TestNull(TEXT("discarded glyph slot cleared"), Inventory->GetSlotContent(EGlyphType::AttackBase));
 	TestEqual(TEXT("resonance after discard"), Listener->ResonanceCount, 1);
 	TestTrue(TEXT("resonance ID after discard"), Listener->LastResonanceID == DiscardID);
@@ -216,6 +207,38 @@ bool FGlyphInventoryFullTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestTrue(TEXT("new glyph added after discard"), bFoundNewGlyph);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphSlotEffectTest, "Glyph.Inventory.SlotEffects", EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FGlyphSlotEffectTest::RunTest(const FString& Parameters)
+{
+	UC_GlyphInventoryComponent* Inventory = MakeTestInventoryNoListener();
+	if (!TestTrue(TEXT("inventory created"), IsValid(Inventory)))return false;
+
+	UC_GlyphBase* FireScar = Inventory->AddGlyph(UC_Glyph_FireScar::StaticClass());
+	UC_GlyphBase* EmberShard = Inventory->AddGlyph(UC_Glyph_EmberShard::StaticClass());
+	UC_GlyphTestVariant* Variant = Cast<UC_GlyphTestVariant>(Inventory->AddGlyph(UC_GlyphTestVariant::StaticClass()));
+	if (!TestTrue(TEXT("glyphs created"), IsValid(FireScar) && IsValid(EmberShard) && IsValid(Variant)))return false;
+
+	Inventory->SetGlyphType(FireScar, EGlyphType::AttackBase);
+	Inventory->SetGlyphType(EmberShard, EGlyphType::SkillBase);
+	TestFalse(TEXT("variant not applied before placed"), Variant->AppliedSlotEffects.Contains(EGlyphType::AttackVariant));
+
+	//放入攻击变位槽 → 变位来源收到 AttackVariant 槽位效果
+	Inventory->SetGlyphType(Variant, EGlyphType::AttackVariant);
+	TestTrue(TEXT("AttackVariant slot effect applied"), Variant->AppliedSlotEffects.Contains(EGlyphType::AttackVariant));
+
+	//移到技能变位槽 → 旧槽位效果移除、新槽位效果应用
+	Inventory->SetGlyphType(Variant, EGlyphType::SkillVariant);
+	TestTrue(TEXT("AttackVariant slot effect removed"), Variant->RemovedSlotEffects.Contains(EGlyphType::AttackVariant));
+	TestTrue(TEXT("SkillVariant slot effect applied"), Variant->AppliedSlotEffects.Contains(EGlyphType::SkillVariant));
+
+	//卸下 → 槽位效果移除
+	Inventory->UnequipSlot(EGlyphType::SkillVariant);
+	TestTrue(TEXT("SkillVariant slot effect removed"), Variant->RemovedSlotEffects.Contains(EGlyphType::SkillVariant));
 
 	return true;
 }

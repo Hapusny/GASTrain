@@ -21,6 +21,31 @@ struct FDewdropLevelParams
 	//技能：L3 连段（环绕期间再次施放 → 合体巨型水球）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
 	bool bCanMerge = false;
+
+	//变位：附加蓄力段数（1 / 1 / 2）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	int32 VariantStageCount = 1;
+
+	//变位：第 1 段蓄力倍率
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	float VariantStage1DamageRate = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	float VariantStage1CollisionSizeRate = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	float VariantStage1SizeRate = 1.f;
+
+	//变位：第 2 段蓄力倍率（仅 L3）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	float VariantStage2DamageRate = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	float VariantStage2SizeRate = 1.f;
+
+	//变位：蓄满击退距离（仅 L3）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Dewdrop")
+	float VariantKnockback = 0.f;
 };
 
 /**

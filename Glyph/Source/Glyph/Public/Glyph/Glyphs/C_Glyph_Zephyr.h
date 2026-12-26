@@ -6,13 +6,6 @@
 #include "Glyph/C_GlyphBase.h"
 #include "C_Glyph_Zephyr.generated.h"
 
-//变位移速加成的独立来源对象（UObject 是抽象类不能直接 NewObject，用这个空壳做移速修饰的 Source）
-UCLASS()
-class GLYPH_API UC_ZephyrSpeedBuffSource : public UObject
-{
-	GENERATED_BODY()
-};
-
 //轻风分级结构参数（§5.3.5）
 USTRUCT(BlueprintType)
 struct FZephyrLevelParams
@@ -38,14 +31,18 @@ struct FZephyrLevelParams
 	//技能：风场圆心距施法者的前方距离（cm；半径取 CollisionSize.X）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Zephyr")
 	float FieldCenterDistance = 400.f;
+
+	//变位：位于变位槽期间移速加成（1.10 / 1.12 / 1.15；槽位效果，不随执行结束移除）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Zephyr")
+	float VariantMoveSpeedRate = 1.10f;
 };
 
 /**
  * 12 枚 · 轻风（气）：
  * - 普攻：飞镖 1×10 → 2×6 快速连射 → 3×5 扇形追踪
  * - 技能：吸引风场（前方 4/5/6m，2/2.5/3s，牵引中/强/强；L3 结束爆散 15 + 击飞）
- * - 位移：向前腾跃 3/4/5m
- * - 变位：动作 / 移速 +10/12/15%
+ * - 位移：向前腾跃 4/5/6m
+ * - 变位：位于变位槽期间移速 +10/12/15%（槽位效果）
  */
 UCLASS()
 class GLYPH_API UC_Glyph_Zephyr : public UC_GlyphBase
@@ -55,8 +52,11 @@ class GLYPH_API UC_Glyph_Zephyr : public UC_GlyphBase
 public:
 	UC_Glyph_Zephyr();
 
-	virtual FGlyphConfigurationContext PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context) override;
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
+
+	//槽位效果：位于任意变位槽时给持有者挂常驻移速加成，移出时移除
+	virtual void ApplySlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) override;
+	virtual void RemoveSlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) override;
 
 	//L3 扇形每发间隔角度（度；±角度/2 对称展开）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
@@ -68,10 +68,6 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
 	float LeapArcHeight = 200.f;
-
-	//变位移速加成持续时长（秒；施放后生效，不随执行结束移除，重复施放刷新）
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
-	float VariantMoveSpeedDuration = 2.f;
 
 	//风场结束爆散击飞（L3：水平击退距离 + 垂直抛物线高度，cm）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Zephyr")
@@ -85,12 +81,7 @@ public:
 	TArray<FZephyrLevelParams> LevelParams;
 
 private:
-	void ApplyVariantMoveSpeed();
 	void DoThrow();
 	void DoField();
 	void DoLeap();
-
-	//变位移速加成的独立来源（挂在本刻印下；执行结束清理不会移除它，刻印失效后自动过期）
-	UPROPERTY(Transient)
-	TObjectPtr<UObject> VariantBuffSource;
 };

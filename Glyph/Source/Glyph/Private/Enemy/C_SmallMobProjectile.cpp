@@ -2,6 +2,7 @@
 
 
 #include "Enemy/C_SmallMobProjectile.h"
+#include "Enemy/C_EnemyBase.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -84,31 +85,8 @@ void AC_SmallMobProjectile::HandleOverlap(UPrimitiveComponent* OverlappedCompone
 
 	if (IsValid(DamageEffect))
 	{
-		UAbilitySystemComponent* TargetASC = Player->GetAbilitySystemComponent();
-		if (IsValid(TargetASC))
-		{
-			FGameplayEffectContextHandle ContextHandle = TargetASC->MakeEffectContext();
-			ContextHandle.AddSourceObject(SourceActor.IsValid() ? static_cast<UObject*>(SourceActor.Get()) : this);
-
-			FGameplayEffectSpecHandle SpecHandle = TargetASC->MakeOutgoingSpec(DamageEffect, 1.f, ContextHandle);
-			if (SpecHandle.IsValid())
-			{
-				UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Damage, Damage);
-
-				FGameplayTag ElementTag;
-				switch (Attribute)
-				{
-				case EGlyphAttribute::Fire:  ElementTag = CTags::Datas::Elements::Fire; break;
-				case EGlyphAttribute::Water: ElementTag = CTags::Datas::Elements::Water; break;
-				case EGlyphAttribute::Wind:  ElementTag = CTags::Datas::Elements::Wind; break;
-				case EGlyphAttribute::Soil:  ElementTag = CTags::Datas::Elements::Soil; break;
-				default: break;
-				}
-				if (ElementTag.IsValid())SpecHandle.Data->DynamicAssetTags.AddTag(ElementTag);
-
-				TargetASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
-			}
-		}
+		AC_EnemyBase::ApplyDamageEffectTo(Player, Damage, Attribute, DamageEffect,
+			SourceActor.IsValid() ? static_cast<UObject*>(SourceActor.Get()) : static_cast<UObject*>(this));
 	}
 	else
 	{

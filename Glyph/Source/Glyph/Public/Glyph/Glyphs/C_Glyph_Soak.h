@@ -23,6 +23,10 @@ struct FSoakLevelParams
 	//技能：L3 溢出治疗转护盾
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Soak")
 	bool bOverflowShield = false;
+
+	//变位：伤害转水属性 + 伤害倍率（1.10 / 1.12 / 1.15）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Soak")
+	float VariantDamageRate = 1.10f;
 };
 
 /**

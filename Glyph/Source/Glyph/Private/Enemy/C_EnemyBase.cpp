@@ -124,31 +124,60 @@ void AC_EnemyBase::ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage,
 	const TSubclassOf<UGameplayEffect> Effect = IsValid(EffectOverride) ? EffectOverride : DefaultAttackDamageEffect;
 	if (!IsValid(Effect))return;
 
-	UAbilitySystemComponent* TargetASC = Target->GetAbilitySystemComponent();
+	ApplyDamageEffectTo(Target, Damage, Attribute, Effect, this);
+
+	UE_LOG(LogGlyph, Verbose, TEXT("%s hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(Target), Damage);
+}
+
+void AC_EnemyBase::ApplyDamageEffectTo(AActor* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> Effect, UObject* SourceObject)
+{
+	AC_BaseCharacter* TargetCharacter = Cast<AC_BaseCharacter>(Target);
+	if (!IsValid(TargetCharacter) || !IsValid(Effect))return;
+	UAbilitySystemComponent* TargetASC = TargetCharacter->GetAbilitySystemComponent();
 	if (!IsValid(TargetASC))return;
 
 	FGameplayEffectContextHandle ContextHandle = TargetASC->MakeEffectContext();
-	ContextHandle.AddSourceObject(this);
+	ContextHandle.AddSourceObject(IsValid(SourceObject) ? SourceObject : TargetCharacter);
 
 	FGameplayEffectSpecHandle SpecHandle = TargetASC->MakeOutgoingSpec(Effect, 1.f, ContextHandle);
-	if (!SpecHandle.IsValid())return;
+	if (!SpecHandle.IsValid() || !SpecHandle.Data.IsValid())return;
 
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Damage, FMath::Max(0.f, Damage));
-
-	FGameplayTag ElementTag;
-	switch (Attribute)
-	{
-	case EGlyphAttribute::Fire:  ElementTag = CTags::Datas::Elements::Fire; break;
-	case EGlyphAttribute::Water: ElementTag = CTags::Datas::Elements::Water; break;
-	case EGlyphAttribute::Wind:  ElementTag = CTags::Datas::Elements::Wind; break;
-	case EGlyphAttribute::Soil:  ElementTag = CTags::Datas::Elements::Soil; break;
-	default: break;
-	}
+	const FGameplayTag ElementTag = UC_GlyphBase::ElementToAttributeTag(Attribute);
 	if (ElementTag.IsValid())SpecHandle.Data->AddDynamicAssetTag(ElementTag);
 
 	TargetASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
+}
 
-	UE_LOG(LogGlyph, Verbose, TEXT("%s hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(Target), Damage);
+void AC_EnemyBase::EnsureInitialAttributes(TSubclassOf<UGameplayEffect> InitEffect, bool bVerboseLog)
+{
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
+	UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet());
+	if (!IsValid(ASC) || !IsValid(Attributes))return;
+
+	//已有初始化（BP_BeginInit / GE_Init 已结算）时不重复应用
+	if (Attributes->GetMaxHealth() > 0.f)return;
+
+	if (!IsValid(InitEffect))
+	{
+		UE_LOG(LogGlyph, Warning, TEXT("%s has no InitialAttributesEffect; health stays at 0"), *GetNameSafe(this));
+		return;
+	}
+
+	FGameplayEffectContextHandle ContextHandle = ASC->MakeEffectContext();
+	ContextHandle.AddSourceObject(this);
+	ASC->ApplyGameplayEffectToSelf(InitEffect.GetDefaultObject(), 1.f, ContextHandle);
+
+	if (bVerboseLog)
+	{
+		UE_LOG(LogGlyph, Verbose, TEXT("%s initial attributes applied by C++ fallback: Health=%.1f/%.1f"),
+			*GetNameSafe(this), Attributes->GetHealth(), Attributes->GetMaxHealth());
+	}
+	else
+	{
+		UE_LOG(LogGlyph, Log, TEXT("%s initial attributes applied by C++ fallback: Health=%.1f/%.1f"),
+			*GetNameSafe(this), Attributes->GetHealth(), Attributes->GetMaxHealth());
+	}
 }
 
 void AC_EnemyBase::HandleDeath(const FGlyphKillSource& KillSource)

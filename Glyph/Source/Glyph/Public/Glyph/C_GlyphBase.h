@@ -60,15 +60,6 @@ enum class EBaseEventType : uint8
 };
 
 UENUM(BlueprintType)
-enum class EGlyphSpawnActorType : uint8
-{
-	None,
-	RapidFire,
-	Scatter,
-	Orbit
-};
-
-UENUM(BlueprintType)
 enum class EGlyphAffixType : uint8
 {
 	Damage,
@@ -97,84 +88,33 @@ struct FGlyphAffix
 	int32 Tier = 1;
 };
 
+//生成物（投射物 / 召唤物）通用可修改项：只保留变位可能改写的字段
 USTRUCT(BlueprintType)
 struct FGlyphSpawnActorContext
 {
 	GENERATED_BODY()
 
-	//基础伤害 
+	//生成物基础伤害
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
 	float Damage = 0.f;
 
-	//伤害属性 
+	//生成物伤害属性（None 时回退 RunningConfiguration.DamageAttribute）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
 	EGlyphAttribute DamageAttribute = EGlyphAttribute::None;
 
-	//尺寸
+	//尺寸倍率
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
 	FVector Size = FVector(1.f, 1.f, 1.f);
 
-	//前方偏移 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	float ForwardOffset = 0.f;
-
-	//上方偏移 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	float ElevationOffset = 0.f;
-
-	//是否重写旋转 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	bool bOverrideRotation = false;
-
-	//旋转（当 bOverrideRotation 为 true 时使用） 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	FQuat Rotation = FQuat::Identity;
-
-	//发射速度 
+	//发射速度
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
 	float FireSpeed = 0.f;
-
-	//是否可穿透 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	bool bCanPenetrate = false;
-
-	//是否重写原点 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	bool bOverrideOrigin = false;
-
-	//原点（当 bOverrideOrigin 为 true 时使用） 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	FVector Origin = FVector::ZeroVector;
-
-	//生成物类型 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	EGlyphSpawnActorType SpawnType = EGlyphSpawnActorType::None;
-
-	//生成数量（散射/环绕时有效）
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	int32 Number = 1;
-
-	//连射时长（连射时有效）
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	float ContinuousTime = 0.f;
-
-	//散射角度（散射时有效，单位：度
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	float ScatteringAngle = 0.f;
-
-	//环绕距离（环绕时有效）
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	float OrbitDistance = 100.f;
-
-	//环绕速度（环绕时有效，单位：度）
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
-	float OrbitAngleSpeed = 0.f;
 
 	//射程 / 飞行距离
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
 	float Range = 0.f;
 
-	//命中击退距离
+	//命中击退距离（蓄力满段可叠加）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|SpawnActor")
 	float KnockbackDistance = 0.f;
 };
@@ -188,23 +128,19 @@ struct FGlyphChargeContext
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float ChargeTime = 0.f;
 
-	//蓄力蒙太奇 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
-	UAnimMontage* ChargeMontage = nullptr;
-
-	//伤害影响倍率 
+	//伤害影响倍率（作用于 ConfigurationContext.Damage）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float DamageRate = 1.f;
 
-	//碰撞尺寸影响倍率 
+	//碰撞尺寸影响倍率
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float CollisionSizeRate = 1.f;
 
-	//生成物伤害影响倍率 
+	//生成物伤害影响倍率（作用于 SpawnActorContext.Damage）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float SpawnActorDamageRate = 1.f;
 
-	//生成物尺寸影响倍率 
+	//生成物尺寸影响倍率
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float SpawnActorSizeRate = 1.f;
 
@@ -216,85 +152,77 @@ struct FGlyphChargeContext
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float SpawnActorRangeRate = 1.f;
 
-	//效果持续时间影响倍率
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
-	float EffectTimeRate = 1.f;
-
-	//位移系数影响倍率
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
-	float MoveFactorRate = 1.f;
-
 	//该段蓄满时叠加到 SpawnActorContext.KnockbackDistance（部分蓄力不叠加）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Charge")
 	float KnockbackDistance = 0.f;
 };
 
+//通用可修改运行配置：只放变位可以修改的通用项；刻印独有数值放各自 LevelParams / 成员
+//字段口径：
+//  Damage            本位直接命中 / AoE / 场 tick / DoT
+//  SpawnActorContext  投射物 / 环绕物 / 召唤物等生成物
+//  CollisionSize      HitCheck 判定尺寸（盒：X 长 Y 宽 Z 高；球/线：X 半径/长度；场：X 半径）
+//  EffectTime         持续类效果时长；MoveFactor 位移距离
+//  BaseTags           AI 行为标签（变位不可改）
 USTRUCT(BlueprintType)
 struct FGlyphConfigurationContext
 {
 	GENERATED_BODY()
 
+	//---- 数值 ----
 	//基础冷却
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	float Cooldown = 0.f;
 
-	//基础伤害
+	//基础伤害（直接命中，非生成物）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	float Damage = 0.f;
 
-	//伤害属性 
+	//伤害属性（None 时回退刻印 GlyphAttribute）
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	EGlyphAttribute DamageAttribute = EGlyphAttribute::None;
 
-	//碰撞尺寸 
+	//---- 判定 / 范围 ----
+	//碰撞尺寸
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	FVector CollisionSize = FVector::ZeroVector;
 
-	//碰撞前方偏移 
+	//碰撞前方偏移
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	float HitBoxForwardOffset = 0.f;
 
-	//碰撞上方偏移 
+	//碰撞上方偏移
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	float HitBoxElevationOffset = 0.f;
-
-	//动作速率倍率 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	float MontageRate = 1.f;
-
-	//生成物上下文 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	FGlyphSpawnActorContext SpawnActorContext;
-
-	//蓄力上下文数组（支持多段蓄力） 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	TArray<FGlyphChargeContext> ChargeContexts;
-
-	//效果持续时间 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	float EffectTime = 0.f;
-
-	//位移系数
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	float MoveFactor = 0.f;
-
-	//移速倍率（执行期间作用于角色 MaxWalkSpeed）
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	float MoveSpeedRate = 1.f;
-
-	//额外减伤比例 0~1
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	float DamageReductionBonus = 0.f;
-
-	//无视抗性概率 0~1
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
-	float IgnoreResistanceChance = 0.f;
 
 	//攻击 / 投射物穿透障碍
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	bool bIgnoreObstacle = false;
 
-	// 本位标签 - 用于AI决策和行为树
+	//---- 效果 / 位移 / 变位修正 ----
+	//效果持续时间
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
+	float EffectTime = 0.f;
+
+	//位移距离
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
+	float MoveFactor = 0.f;
+
+	//无视抗性概率 0~1
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
+	float IgnoreResistanceChance = 0.f;
+
+	//---- 生成物 / 蓄力 ----
+	//生成物上下文
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
+	FGlyphSpawnActorContext SpawnActorContext;
+
+	//蓄力上下文数组（支持多段蓄力）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
+	TArray<FGlyphChargeContext> ChargeContexts;
+
+	//---- 标签 ----
+	//本位标签 - 用于 AI 决策 / HUD / 近战判定
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Glyph|Config|Tags")
 	FGameplayTagContainer BaseTags;
 };
@@ -395,14 +323,13 @@ enum class EGlyphMoveMode : uint8
 	Blink    //瞬移（立即到达）
 };
 
-//位移请求（纯 C++ 结构）
+//位移请求（纯 C++ 结构）；位移期间始终按距离广播 OnTravel
 struct FGlyphMoveRequest
 {
 	FVector Direction = FVector::ForwardVector;
 	float Distance = 0.f;
 	float Duration = 0.5f;
 	EGlyphMoveMode Mode = EGlyphMoveMode::Sweep;
-	bool bEmitTravelEvents = false;      //兼容保留：OnTravel 现始终广播，见 MoveOwner
 	float ArcHeight = 0.f;               //> 0 时位移带 Z 轴抛物线（腾跃）
 	TFunction<void()> OnFinished;
 };
@@ -417,7 +344,6 @@ struct FGlyphActiveMove
 	float Elapsed = 0.f;
 	float Moved = 0.f;
 	bool bGhost = false;
-	bool bEmitTravel = false;
 	float TravelAccumulated = 0.f;
 	bool bArc = false;
 	float ArcHeight = 0.f;
@@ -499,6 +425,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|Glyph")
 	FString GetDisplayName() const;
 
+	//按 GlyphID 查中文显示名（内置 12 枚名表；找不到回退 ID 本身）
+	UFUNCTION(BlueprintPure, Category = "C|Glyph")
+	static FString GetDisplayNameForID(FName InGlyphID);
+
 	UPROPERTY(BlueprintReadOnly, Category = "C|Ability")
 	TWeakObjectPtr<UGameplayAbility>OwningAbility;
 
@@ -541,24 +471,6 @@ public:
 	TSubclassOf<UGameplayEffect> DefaultDamageEffect;
 
 	//Tool Function
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Tasks")
-	UAbilityTask_WaitGameplayEvent* CreateWaitGameplayEventTask(FGameplayTag EventTag, AActor* OptionalExternalTarget = nullptr, bool OnlyTriggerOnce = false, bool OnlyMatchExact = true);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Tasks")
-	UAbilityTask_PlayMontageAndWait* CreatePlayMontageAndWaitTask(FName TaskInstanceName, UAnimMontage* MontageToPlay, float Rate = 1.f, FName StartSection = NAME_None, bool bStopWhenAbilityEnds = true, float AnimRootMotionTranslationScale = 1.f, float StartTimeSeconds = 0.f, bool bAllowInterruptAfterBlendOut = false, bool bAutoEndAbility = true);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Spawn")
-	TArray<AActor*> SpawnActor(TSubclassOf<AC_GlyphSpawnActor> ActorClass,const FGlyphSpawnActorContext& GlyphSpawnActorContext);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Collision")
-	TArray<AActor*> SphereCollisionOverlapCheck(AActor* AvatarActor, float HitBoxRadius, float HitBoxForwardOffset = 0.f, float HitBoxElevationOffset = 0.f, bool bDrawDebugs = false);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Collision")
-	TArray<AActor*> BoxCollisionOverlapCheck(AActor* AvatarActor, FVector BoxSize, float HitBoxForwardOffset = 0.f, float HitBoxElevationOffset = 0.f, bool bDrawDebugs = false);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Collision")
-	TArray<AActor*> LineCollisionHitCheck(AActor* AvatarActor, float Length, float HitBoxForwardOffset = 0.f, float HitBoxElevationOffset = 0.f, bool bDrawDebugs = false);
-
 	UFUNCTION(BlueprintCallable, Category = "C|Tool|Damage")
 	float ApplyDamageToTarget(AActor* Target, float Damage,EGlyphAttribute Attribute,TSubclassOf<UGameplayEffect> DamageEffect, UObject* OptionalParticleSystem = nullptr);
 
@@ -572,12 +484,6 @@ public:
 	//隐身突袭标记（露珠 L3）：破隐的那次施放在本刻印上记录，首次伤害 ×1.5 后清除；下次激活本刻印时重置
 	void SetStealthAmbushPending(bool bPending) { bStealthAmbushPending = bPending; }
 
-	UFUNCTION(BlueprintPure, Category = "C|Glyph")
-	bool IsStealthAmbushPending() const { return bStealthAmbushPending; }
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Effect")
-	void ApplyEffectToTarget(AActor* Target, TSubclassOf<UGameplayEffect> Effect, float Duration = 0.f,float Level = 1.f);
-
 	//---- 12 枚：索敌与检测（§4.4）----
 	bool IsHostileActor(const AActor* Other) const;
 	TArray<AActor*> FindHostilesInSphere(const FVector& Center, float Radius) const;
@@ -586,7 +492,7 @@ public:
 	TArray<AActor*> FindHostilesInRange(const FVector& Origin, float MaxRange) const;
 	TArray<AActor*> DistributeTargets(const TArray<AActor*>& Candidates, int32 Count) const;
 
-	//带阵营 / 穿透开关的新检测（旧签名 UFUNCTION 保留给旧 BP；bIncludeDust 在 P1 随 AC_GlyphDust 接入）
+	//带阵营 / 穿透开关的检测（bIncludeDust：火属性攻击附带粉尘球命中）
 	TArray<AActor*> SphereCollisionOverlapCheckEx(AActor* AvatarActor, float HitBoxRadius, float HitBoxForwardOffset = 0.f, float HitBoxElevationOffset = 0.f, bool bDrawDebugs = false, bool bHostileOnly = false, bool bIgnoreObstacle = false, bool bIncludeDust = false);
 	TArray<AActor*> BoxCollisionOverlapCheckEx(AActor* AvatarActor, FVector BoxSize, float HitBoxForwardOffset = 0.f, float HitBoxElevationOffset = 0.f, bool bDrawDebugs = false, bool bHostileOnly = false, bool bIgnoreObstacle = false, bool bIncludeDust = false);
 	TArray<AActor*> LineCollisionHitCheckEx(AActor* AvatarActor, float Length, float HitBoxForwardOffset = 0.f, float HitBoxElevationOffset = 0.f, bool bDrawDebugs = false, bool bHostileOnly = false, bool bIgnoreObstacle = false, bool bIncludeDust = false);
@@ -620,13 +526,7 @@ public:
 	void ApplyBlind(AActor* Target, float Duration);
 
 	UFUNCTION(BlueprintCallable, Category = "C|Tool|Status")
-	void ApplyTaunt(AActor* Enemy, AActor* TauntActor, float Duration);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Status")
 	void ApplyInvisible(AActor* Owner, float Duration);
-
-	UFUNCTION(BlueprintCallable, Category = "C|Tool|Status")
-	void BreakInvisible(AActor* Owner);
 
 	UFUNCTION(BlueprintCallable, Category = "C|Tool|Status")
 	void ApplyDamageImmune(AActor* Target, float Duration);
@@ -667,7 +567,6 @@ public:
 	void TeleportOwner(const FVector& Location);
 	void ApplyKnockback(AActor* Target, const FVector& Direction, float Distance, float Duration = 0.25f, float LaunchZ = 0.f);
 	void ApplyPullStep(AActor* Target, const FVector& Center, float StrengthPerSecond, float DeltaTime);
-	void SetMoveSpeedRate(float Rate, float Duration);
 
 	//Glyph Ability
 	UC_GlyphBase();
@@ -681,14 +580,11 @@ public:
 	//12 枚：虚函数，子类可重写做激活前重置 / 记录（重写时先重置再调 Super，或按需）
 	virtual void ActivateGlyph();
 
-	UFUNCTION(BlueprintNativeEvent, Category = "C|Glyph|Base")
-	void AttackBase();
-
-	UFUNCTION(BlueprintNativeEvent, Category = "C|Glyph|Base")
-	void SkillBase();
-
-	UFUNCTION(BlueprintNativeEvent, Category = "C|Glyph|Base")
-	void MoveBase();
+	//槽位效果：刻印被放入 / 移出放置槽时由库存统一调用（BindGlyph / UnbindGlyph）
+	//SlotType：本位刻印收到 AttackBase/SkillBase/MoveBase；变位来源收到 AttackVariant/SkillVariant/MoveVariant
+	//用于常驻于槽位的被动效果（如轻风变位移速加成、岩片变位移速/减伤）；执行期配置修正仍走 PreProcessContext
+	virtual void ApplySlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) {}
+	virtual void RemoveSlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter) {}
 
 	FBaseEventReceived OnBaseEvent;
 
@@ -715,6 +611,27 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "C|Glyph")
 	FVector GetOwnerForward() const;
+
+	//---- 框架公共工具（12 枚共用）----
+	//当前等级对应的分级参数（索引 = Clamp(CurrentLevel, 1, 3) - 1；无效返回 nullptr）
+	template <typename T>
+	const T* GetLevelParams(const TArray<T>& Params) const
+	{
+		const int32 Index = FMath::Clamp(CurrentLevel, 1, 3) - 1;
+		return Params.IsValidIndex(Index) ? &Params[Index] : nullptr;
+	}
+
+	//从 RunningConfiguration.SpawnActorContext 填投射物公共参数（速度/射程/尺寸/伤害/属性回退/GE/ignoreObstacle）
+	void FillProjectileParams(FGlyphProjectileParams& Out, const FVector& Origin, const FVector& Direction) const;
+
+	//投射物发射原点：施法者位置 + 前方 (HitBoxForwardOffset + ExtraForward) + 高度偏移
+	FVector GetProjectileOrigin(float ExtraForward = 50.f) const;
+
+	//扇形方向：Count 发围绕 Forward 水平展开，相邻夹角 StepAngleDeg
+	static TArray<FVector> BuildFanDirections(const FVector& Forward, int32 Count, float StepAngleDeg);
+
+	//元素枚举 → CTags.Datas.Elements.*
+	static FGameplayTag ElementToAttributeTag(EGlyphAttribute Attribute);
 
 	//执行令牌一致且 OwningAbility 有效且 active
 	bool IsExecutionValid() const;
@@ -811,8 +728,6 @@ protected:
 	static FGlyphTimeline MakeTimeline(float Duration, std::initializer_list<FGlyphTimelineEvent> Events);
 
 private:
-	void InitializeActorByContext(AC_GlyphSpawnActor* Actor,const FGlyphSpawnActorContext& Context);
-
 	const FGlyphTimeline* GetActiveTimeline() const;
 	static bool IsTimelineEmpty(const FGlyphTimeline& Timeline);
 	bool IsExecutionTokenValid(uint64 Token) const;
@@ -860,7 +775,7 @@ private:
 	uint32 ComboGeneration = 0;      //连段代际号：使旧窗口到期定时器失效
 };
 
-//唯一装配入口。顺序：基础配置 → 等级缩放 → 词条 → 变位预处理 → 钳制（蓄力结算在运行时另接）。
+//唯一装配入口。顺序：三级表取本级配置 → 词条 → 变位预处理 → 钳制（蓄力结算在运行时另接）。
 //融合路由后变位来源可以有多个（如融合本位 + 槽位变位，融合变位的主/副源），按数组顺序依次预处理。
 GLYPH_API FGlyphConfigurationContext BuildRunningContext(
 	const UC_GlyphBase* BaseGlyph,
@@ -869,13 +784,8 @@ GLYPH_API FGlyphConfigurationContext BuildRunningContext(
 	int32 Level,
 	const TArray<FGlyphAffix>& Affixes);
 
-//单变位兼容入口（内部转调多变位重载）
-GLYPH_API FGlyphConfigurationContext BuildRunningContext(
-	const UC_GlyphBase* BaseGlyph,
-	const UC_GlyphBase* VariantGlyph,
-	EGlyphType SlotType,
-	int32 Level,
-	const TArray<FGlyphAffix>& Affixes);
-
 //D2-1：§1.2 最终钳制；装配末尾与蓄力结算后调用
 GLYPH_API void ClampConfigurationContext(FGlyphConfigurationContext& Context);
+
+//蓄力结算：按 ChargeTime 套用 ChargeContexts 各段倍率（部分段线性；满段叠加 KnockbackDistance）
+GLYPH_API void SettleGlyphCharge(FGlyphConfigurationContext& Context, float ChargeTime);

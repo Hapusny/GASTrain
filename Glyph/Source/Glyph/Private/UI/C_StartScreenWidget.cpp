@@ -1,6 +1,7 @@
 // 流程控制：开始界面
 
 #include "UI/C_StartScreenWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -62,11 +63,7 @@ void UC_StartScreenWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("刻印回廊"), 44, FLinearColor(0.55f, 0.85f, 1.f), true);
@@ -94,9 +91,7 @@ void UC_StartScreenWidget::BuildWidgetTree()
 	AddActionButton(1, TEXT("残响图鉴"), FLinearColor(0.16f, 0.24f, 0.32f, 1.f));
 	AddActionButton(2, TEXT("退出游戏"), FLinearColor(0.3f, 0.16f, 0.16f, 1.f));
 
-	HintText = MakeLabel(
-		TEXT("进入循环：选择初始刻印 → 5 秒装配刻印（打开刻印库时倒计时暂停）→ 小怪波 → Boss 波。\n死亡或通关后结算本轮残响收获，可回到此界面。"),
-		11, FLinearColor(0.65f, 0.68f, 0.74f), false);
+	HintText = MakeLabel(TEXT(""), 11, FLinearColor(0.65f, 0.68f, 0.74f), false);
 	HintText->SetAutoWrapText(true);
 	UVerticalBoxSlot* HintSlot = Column->AddChildToVerticalBox(HintText);
 	HintSlot->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
@@ -152,6 +147,12 @@ void UC_StartScreenWidget::RefreshDialog()
 	InfoText->SetText(FText::FromString(FString::Printf(
 		TEXT("总残响：%d · 初始池解锁：%d/%d · 层数：%d"),
 		GlyphGameMode->GetTotalResonance(), UnlockedCount, Options.Num(), GlyphGameMode->GetLayerCount())));
+	if (IsValid(HintText))
+	{
+		HintText->SetText(FText::FromString(FString::Printf(
+			TEXT("进入循环：选择初始刻印 → %.0f 秒装配刻印（打开刻印库时倒计时暂停）→ 小怪波 → Boss 波。\n死亡或通关后结算本轮残响收获，可回到此界面。"),
+			GlyphGameMode->GetInitialEquipDuration())));
+	}
 
 	UE_LOG(LogGlyph, Log, TEXT("StartScreen refreshed: TotalResonance=%d UnlockedOptions=%d/%d Layers=%d"),
 		GlyphGameMode->GetTotalResonance(), UnlockedCount, Options.Num(), GlyphGameMode->GetLayerCount());

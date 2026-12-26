@@ -16,9 +16,9 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].LaserCount = 1; LevelParams[0].HealPercent = 0.02f;  LevelParams[0].bOverflowShield = false;
-	LevelParams[1].LaserCount = 2; LevelParams[1].HealPercent = 0.025f; LevelParams[1].bOverflowShield = false;
-	LevelParams[2].LaserCount = 4; LevelParams[2].HealPercent = 0.03f;  LevelParams[2].bOverflowShield = true;
+	LevelParams[0].LaserCount = 1; LevelParams[0].HealPercent = 0.02f;  LevelParams[0].bOverflowShield = false; LevelParams[0].VariantDamageRate = 1.10f;
+	LevelParams[1].LaserCount = 2; LevelParams[1].HealPercent = 0.025f; LevelParams[1].bOverflowShield = false; LevelParams[1].VariantDamageRate = 1.12f;
+	LevelParams[2].LaserCount = 4; LevelParams[2].HealPercent = 0.03f;  LevelParams[2].bOverflowShield = true;  LevelParams[2].VariantDamageRate = 1.15f;
 
 	auto MakeLaser = []()
 	{
@@ -26,24 +26,18 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 		Ctx.Damage = 2.f;                                       //每道每 tick 2 点
 		Ctx.DamageAttribute = EGlyphAttribute::Water;
 		Ctx.CollisionSize = FVector(1000.f, 50.f, 50.f);       //X = 射程 10m
-		Ctx.EffectTime = 2.f;                                   //持续 2s
 		return Ctx;
 	};
 	auto MakeHeal = [](float Cooldown)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Water;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.EffectTime = 3.f;
 		return Ctx;
 	};
 	auto MakeCleanse = [](float Cooldown, float ImmunityDuration)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Water;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
 		Ctx.EffectTime = ImmunityDuration;
 		return Ctx;
 	};
@@ -90,11 +84,14 @@ UC_Glyph_Soak::UC_Glyph_Soak()
 
 FGlyphConfigurationContext UC_Glyph_Soak::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
-	//变位：伤害转水属性 +10/12/15%（按变位刻印自身等级，§5.3.4）
-	static const float Rates[3] = { 1.10f, 1.12f, 1.15f };
+	//变位：伤害转水属性 + 伤害倍率（按变位刻印自身等级，数值见 LevelParams）
 	Context.DamageAttribute = EGlyphAttribute::Water;
 	Context.SpawnActorContext.DamageAttribute = EGlyphAttribute::Water;
-	Context.Damage *= Rates[FMath::Clamp(CurrentLevel, 1, 3) - 1];
+	if (const FSoakLevelParams* Params = GetLevelParams(LevelParams))
+	{
+		Context.Damage *= Params->VariantDamageRate;
+		Context.SpawnActorContext.Damage *= Params->VariantDamageRate;
+	}
 	return Context;
 }
 
@@ -116,9 +113,9 @@ void UC_Glyph_Soak::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 
 void UC_Glyph_Soak::DoLaserTick()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const int32 BeamCount = FMath::Max(1, LevelParams[LevelIndex].LaserCount);
+	const FSoakLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
+	const int32 BeamCount = FMath::Max(1, Params->LaserCount);
 	const float Range = RunningConfiguration.CollisionSize.X;
 
 	//范围内自动索敌（按距离排序），多余激光随机分配到已有目标
@@ -159,9 +156,8 @@ void UC_Glyph_Soak::OnSlotInputReleased(EGlyphType SlotType)
 
 void UC_Glyph_Soak::DoHeal()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FSoakLevelParams& Params = LevelParams[LevelIndex];
+	const FSoakLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter();
 	if (!IsValid(OwnerCharacter)) return;
@@ -169,11 +165,11 @@ void UC_Glyph_Soak::DoHeal()
 	if (!IsValid(Attributes) || Attributes->GetMaxHealth() <= 0.f) return;
 
 	//每秒恢复最大生命的 2/2.5/3%
-	const float HealAmount = Attributes->GetMaxHealth() * Params.HealPercent;
+	const float HealAmount = Attributes->GetMaxHealth() * Params->HealPercent;
 	const float ActualHealed = HealTarget(OwnerCharacter, HealAmount);
 
 	//L3：溢出治疗转护盾（上限 = 最大生命 × 15%，持续 3s）
-	if (Params.bOverflowShield)
+	if (Params->bOverflowShield)
 	{
 		const float Overflow = HealAmount - ActualHealed;
 		if (Overflow > 0.f)

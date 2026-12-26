@@ -27,20 +27,6 @@ namespace CTags
 		UE_DECLARE_GAMEPLAY_TAG_EXTERN(Move);
 	}
 
-	namespace States
-	{
-		namespace Buffs
-		{
-			UE_DECLARE_GAMEPLAY_TAG_EXTERN(DamageReduction);
-			UE_DECLARE_GAMEPLAY_TAG_EXTERN(Block);
-		}
-
-		namespace Debuffs
-		{
-
-		}
-	}
-
 	namespace Datas
 	{
 		namespace Elements

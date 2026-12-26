@@ -25,7 +25,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "C|Save")
 	TMap<FName, int32> Resonance;
 
-	//已解锁的初始池选项（GlyphID）
+	//已解锁的初始池选项（GlyphID；由 AC_GameMode::RefreshInitialPoolUnlocks 按各刻印自身残响派生的缓存）
 	UPROPERTY(BlueprintReadOnly, Category = "C|Save")
 	TArray<FName> UnlockedInitialPool;
 
@@ -41,9 +41,6 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "C|Save")
 	bool AddResonance(FName GlyphID, int32 Amount);
-
-	UFUNCTION(BlueprintPure, Category = "C|Save")
-	bool IsUnlockedForInitialPool(FName GlyphID) const;
 
 	//写入指定槽位；返回是否成功
 	bool SaveToSlot(const FString& SlotName);

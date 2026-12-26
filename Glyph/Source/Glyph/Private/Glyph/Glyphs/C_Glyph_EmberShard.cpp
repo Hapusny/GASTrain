@@ -14,9 +14,9 @@ UC_Glyph_EmberShard::UC_Glyph_EmberShard()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].DustCount = 3; LevelParams[0].DustPattern = 0; LevelParams[0].bBlast = false; LevelParams[0].VariantDustCount = 1;
-	LevelParams[1].DustCount = 4; LevelParams[1].DustPattern = 1; LevelParams[1].bBlast = false; LevelParams[1].VariantDustCount = 1;
-	LevelParams[2].DustCount = 5; LevelParams[2].DustPattern = 2; LevelParams[2].bBlast = true;  LevelParams[2].VariantDustCount = 2;
+	LevelParams[0].DustCount = 3; LevelParams[0].DustPattern = EEmberDustPattern::ForwardCluster; LevelParams[0].VariantDustCount = 1;
+	LevelParams[1].DustCount = 4; LevelParams[1].DustPattern = EEmberDustPattern::Ring45;         LevelParams[1].VariantDustCount = 1;
+	LevelParams[2].DustCount = 5; LevelParams[2].DustPattern = EEmberDustPattern::Ring0;          LevelParams[2].VariantDustCount = 2;
 
 	auto MakeAttack = [](float Damage)
 	{
@@ -30,7 +30,7 @@ UC_Glyph_EmberShard::UC_Glyph_EmberShard()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.Damage = BlastDamage;                            //仅 L3 炸气伤害 5
+		Ctx.Damage = BlastDamage;                            //仅 L3 炸气伤害 8
 		Ctx.DamageAttribute = EGlyphAttribute::Fire;
 		Ctx.CollisionSize = FVector(200.f, 200.f, 200.f);   //L3 炸气半径 2m（X = 半径）
 		return Ctx;
@@ -39,10 +39,7 @@ UC_Glyph_EmberShard::UC_Glyph_EmberShard()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Fire;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
 		Ctx.MoveFactor = Distance;
-		Ctx.EffectTime = 0.5f;
 		return Ctx;
 	};
 
@@ -115,19 +112,18 @@ void UC_Glyph_EmberShard::DoAttackHit()
 
 void UC_Glyph_EmberShard::DoSpawnDust()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FEmberShardLevelParams& Params = LevelParams[LevelIndex];
+	const FEmberShardLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	const FVector Origin = GetOwnerLocation();
 	const FVector Forward = GetOwnerForward();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
 
-	const int32 Count = FMath::Max(1, Params.DustCount);
+	const int32 Count = FMath::Max(1, Params->DustCount);
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		FVector Location = Origin;
-		if (Params.DustPattern == 0)
+		if (Params->DustPattern == EEmberDustPattern::ForwardCluster)
 		{
 			//L1：前方 2m 一簇（3 颗横向排列）
 			Location = Origin + Forward * ForwardClusterDistance + Right * ((Index - (Count - 1) * 0.5f) * ClusterSpacing);
@@ -136,7 +132,7 @@ void UC_Glyph_EmberShard::DoSpawnDust()
 		{
 			//L2：周身 2m 环 4 颗（45° 起每 90°）；L3：周身 2m 环 5 颗（每 72°）
 			const float StepAngle = 360.f / static_cast<float>(Count);
-			const float AngleDeg = Params.DustPattern == 1 ? 45.f + StepAngle * Index : StepAngle * Index;
+			const float AngleDeg = Params->DustPattern == EEmberDustPattern::Ring45 ? 45.f + StepAngle * Index : StepAngle * Index;
 			Location = Origin + Forward.RotateAngleAxis(AngleDeg, FVector::UpVector) * RingRadius;
 		}
 		SpawnDustAt(Location);
@@ -167,7 +163,6 @@ void UC_Glyph_EmberShard::DoRoll()
 	Move.Distance = RunningConfiguration.MoveFactor;
 	Move.Duration = RollDuration;
 	Move.Mode = EGlyphMoveMode::Sweep;
-	Move.bEmitTravelEvents = true;
 	MoveOwner(Move);
 }
 
@@ -189,9 +184,9 @@ void UC_Glyph_EmberShard::BaseEventReceived_Implementation(EBaseEventType EventT
 	//变位：只在「轨迹」上生成粉尘（不再命中生成）
 	// - OnTravel：位移路径（每 1m）与投射物弹道（每 1m）
 	// - OnCast：近战攻击无弹道 → 沿前方到攻击距离 CollisionSize.X 的路径等距生成（位移变位不额外生成，靠 OnTravel）
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const int32 Count = FMath::Max(1, LevelParams[LevelIndex].VariantDustCount);
+	const FEmberShardLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
+	const int32 Count = FMath::Max(1, Params->VariantDustCount);
 
 	if (EventType == EBaseEventType::OnTravel)
 	{

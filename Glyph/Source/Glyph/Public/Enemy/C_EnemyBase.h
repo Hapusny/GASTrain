@@ -45,6 +45,15 @@ public:
 	//敌人开发：对玩家结算一次伤害（GE_Damage：AssignTagSetByCaller Damage + 可选元素标签）；小怪 / Boss 基础攻击共用
 	void ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage, EGlyphAttribute Attribute = EGlyphAttribute::None, TSubclassOf<UGameplayEffect> EffectOverride = nullptr);
 
+	//敌人通用：对任意角色结算一次 GE 伤害（伤害 GE + SetByCaller Damage + 元素标签）
+	static void ApplyDamageEffectTo(AActor* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> Effect, UObject* SourceObject);
+
+protected:
+	//敌人通用：MaxHealth 仍为 0 时应用 GE_Init 兜底（小怪 / Boss 共用）
+	void EnsureInitialAttributes(TSubclassOf<UGameplayEffect> InitEffect, bool bVerboseLog = false);
+
+public:
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "C|Enemy|Death")
 	void BP_HandleDeath(UClass* MarkedGlyphClass);
 

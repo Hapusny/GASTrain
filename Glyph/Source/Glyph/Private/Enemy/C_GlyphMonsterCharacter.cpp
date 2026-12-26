@@ -760,25 +760,7 @@ void AC_GlyphMonsterCharacter::GiveGlyphAtSlots(const TArray<FGlyphSlotAssignmen
 
 void AC_GlyphMonsterCharacter::ApplyInitialAttributes()
 {
-    UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-    UC_AttributeSet* Attributes = Cast<UC_AttributeSet>(GetAttributeSet());
-    if (!IsValid(ASC) || !IsValid(Attributes))return;
-
-    //已有初始化（BP_BeginInit / GE_Init 已结算）时不重复应用
-    if (Attributes->GetMaxHealth() > 0.f)return;
-
-    if (!IsValid(InitialAttributesEffect))
-    {
-        UE_LOG(LogGlyph, Warning, TEXT("%s has no InitialAttributesEffect; health stays at 0"), *GetNameSafe(this));
-        return;
-    }
-
-    FGameplayEffectContextHandle ContextHandle = ASC->MakeEffectContext();
-    ContextHandle.AddSourceObject(this);
-    ASC->ApplyGameplayEffectToSelf(InitialAttributesEffect.GetDefaultObject(), 1.f, ContextHandle);
-
-    UE_LOG(LogGlyph, Log, TEXT("%s initial attributes applied by C++ fallback: Health=%.1f/%.1f"),
-        *GetNameSafe(this), Attributes->GetHealth(), Attributes->GetMaxHealth());
+    EnsureInitialAttributes(InitialAttributesEffect);
 }
 
 void AC_GlyphMonsterCharacter::ApplyBossConfiguration(EBossSize InSize, const TArray<FGlyphSlotAssignment>& Assignments)

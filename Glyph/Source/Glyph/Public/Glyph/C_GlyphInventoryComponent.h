@@ -44,7 +44,6 @@ struct FGlyphSlotRuntimeState
 	//蓄力状态（按槽路由，松开不再三槽共用）
 	TWeakObjectPtr<UC_GlyphBase> ChargeGlyph;
 	FGlyphConfigurationContext ChargeContext;
-	TWeakObjectPtr<UAnimMontage> ChargeMontage;
 	int32 ChargeIndex = -1;
 	float ChargeStartTime = 0.f;
 	float IndexChangeTime = 0.f;
@@ -118,9 +117,6 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "C|GlyphInventory")
 	FGlyphTypeChange OnGlyphTypeChange;
-
-	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
-	UC_GlyphBase* NameToGlyph(FName Name);
 
 	UFUNCTION(BlueprintCallable, Category = "C|GlyphInventory")
 	bool ActivateSlotGlyph(EGlyphType SlotType,UGameplayAbility* Ability);
@@ -403,13 +399,7 @@ private:
 
 	void TickChargeForSlot(FGlyphSlotRuntimeState& State);
 
-	//ChargeInput
-	void PlayChargeMontage(UAnimMontage* Montage,float Rate);
-
-	void StopChargeMontage(UAnimMontage* Montage);
-
-	void SettleCharge(FGlyphConfigurationContext& Context, float ChargeTime);
-
-	void ApplyChargeRate(FGlyphConfigurationContext& Context, int Index ,float TimeRate);
+	//蓄力收尾：结算 → 钳制 → 写 RunningConfiguration → ActivateGlyph（松开 / 蓄满共用）
+	void FinishChargeForSlot(FGlyphSlotRuntimeState& State);
 
 };

@@ -1,6 +1,7 @@
 // D2-4：图鉴界面
 
 #include "UI/C_GlyphCodexWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Algo/Sort.h"
 #include "Blueprint/WidgetTree.h"
@@ -107,11 +108,7 @@ void UC_GlyphCodexWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("残响图鉴"), 22, FLinearColor(0.55f, 0.85f, 1.f), true);

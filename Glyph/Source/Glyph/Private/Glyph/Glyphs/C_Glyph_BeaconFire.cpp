@@ -22,11 +22,8 @@ UC_Glyph_BeaconFire::UC_Glyph_BeaconFire()
 	auto MakeAttack = [](float Damage)
 	{
 		FGlyphConfigurationContext Ctx;
-		Ctx.Damage = Damage;                                  //8 / 8 / 4
-		Ctx.DamageAttribute = EGlyphAttribute::Fire;
-		Ctx.CollisionSize = FVector(200.f, 100.f, 100.f);
 		FGlyphSpawnActorContext Spawn;
-		Spawn.Damage = Damage;
+		Spawn.Damage = Damage;                                //8 / 8 / 4
 		Spawn.DamageAttribute = EGlyphAttribute::Fire;
 		Spawn.FireSpeed = 2000.f;                            //20m/s
 		Spawn.Range = 1200.f;                                //12m
@@ -38,11 +35,8 @@ UC_Glyph_BeaconFire::UC_Glyph_BeaconFire()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.Damage = 2.f;                                    //单发 2
-		Ctx.DamageAttribute = EGlyphAttribute::Fire;
-		Ctx.CollisionSize = FVector(200.f, 100.f, 100.f);
 		FGlyphSpawnActorContext Spawn;
-		Spawn.Damage = 2.f;
+		Spawn.Damage = 2.f;                                  //单发 2
 		Spawn.DamageAttribute = EGlyphAttribute::Fire;
 		Spawn.FireSpeed = 2400.f;                            //24m/s
 		Spawn.Range = 1000.f;                                //10m
@@ -54,10 +48,7 @@ UC_Glyph_BeaconFire::UC_Glyph_BeaconFire()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Fire;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
 		Ctx.MoveFactor = 400.f;                              //后跃 4m
-		Ctx.EffectTime = 0.4f;
 		FGlyphSpawnActorContext Spawn;
 		Spawn.Damage = BulletDamage;                         //5 / 4 / 4
 		Spawn.DamageAttribute = EGlyphAttribute::Fire;
@@ -127,19 +118,10 @@ void UC_Glyph_BeaconFire::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 	}
 }
 
-FGlyphProjectileParams UC_Glyph_BeaconFire::MakeBulletParams(const FGlyphSpawnActorContext& SpawnConfig) const
+FGlyphProjectileParams UC_Glyph_BeaconFire::MakeBulletParams() const
 {
 	FGlyphProjectileParams Params;
-	Params.Motion = EGlyphProjectileMotion::Linear;
-	Params.Direction = GetOwnerForward();
-	Params.Speed = SpawnConfig.FireSpeed;
-	Params.Range = SpawnConfig.Range;
-	Params.Size = SpawnConfig.Size;
-	Params.Damage = SpawnConfig.Damage;
-	Params.Attribute = SpawnConfig.DamageAttribute != EGlyphAttribute::None ? SpawnConfig.DamageAttribute : RunningConfiguration.DamageAttribute;
-	Params.DamageEffect = DefaultDamageEffect;
-	Params.PenetrateCount = 0;
-	Params.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
+	FillProjectileParams(Params, GetProjectileOrigin(), GetOwnerForward());
 
 	//每发命中 → 烽火 +1 层（本体固定 1 层）
 	TWeakObjectPtr<UC_Glyph_BeaconFire> WeakThis(const_cast<UC_Glyph_BeaconFire*>(this));
@@ -152,25 +134,21 @@ FGlyphProjectileParams UC_Glyph_BeaconFire::MakeBulletParams(const FGlyphSpawnAc
 
 void UC_Glyph_BeaconFire::DoAttackFire()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FBeaconFireLevelParams& Level = LevelParams[LevelIndex];
+	const FBeaconFireLevelParams* Level = GetLevelParams(LevelParams);
+	if (!Level) return;
 
 	const FVector Forward = GetOwnerForward();
 	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
-	const FVector BaseOrigin = GetOwnerLocation()
-		+ Forward * (RunningConfiguration.HitBoxForwardOffset + 50.f)
-		+ FVector(0.f, 0.f, RunningConfiguration.HitBoxElevationOffset);
+	const FVector BaseOrigin = GetProjectileOrigin();
 
-	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
-	const int32 Count = FMath::Max(1, Level.AttackBulletCount);
+	const int32 Count = FMath::Max(1, Level->AttackBulletCount);
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		//L3 双枪左右各 1 发（沿侧向错位）
 		const float LateralOffset = Count > 1
 			? (Index - (Count - 1) * 0.5f) * DoubleGunSpread * 2.f
 			: 0.f;
-		FGlyphProjectileParams Params = MakeBulletParams(SpawnConfig);
+		FGlyphProjectileParams Params = MakeBulletParams();
 		Params.Origin = BaseOrigin + Right * LateralOffset;
 		Params.Direction = Forward;
 		SpawnProjectile(Params);
@@ -179,33 +157,20 @@ void UC_Glyph_BeaconFire::DoAttackFire()
 
 void UC_Glyph_BeaconFire::DoSkillShot()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
+	const FBeaconFireLevelParams* Level = GetLevelParams(LevelParams);
+	if (!Level) return;
 
 	const FVector Forward = GetOwnerForward();
-	const FVector BaseOrigin = GetOwnerLocation()
-		+ Forward * (RunningConfiguration.HitBoxForwardOffset + 50.f)
-		+ FVector(0.f, 0.f, RunningConfiguration.HitBoxElevationOffset);
-
-	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
-	FGlyphProjectileParams BaseParams = MakeBulletParams(SpawnConfig);
-	BaseParams.Origin = BaseOrigin;
+	FGlyphProjectileParams BaseParams = MakeBulletParams();
 
 	//L3：每次扇形 3 发（每发间隔 SkillFanAngle）；否则 1 发
-	const int32 Count = LevelParams[LevelIndex].bSkillFan ? 3 : 1;
-	TArray<FVector> Directions;
-	Directions.Reserve(Count);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const float AngleDeg = Count > 1 ? SkillFanAngle * (Index - (Count - 1) * 0.5f) : 0.f;
-		Directions.Add(Forward.RotateAngleAxis(AngleDeg, FVector::UpVector));
-	}
-	FireProjectileVolley(BaseParams, Directions, 0.f);
+	const int32 Count = Level->bSkillFan ? 3 : 1;
+	FireProjectileVolley(BaseParams, BuildFanDirections(Forward, Count, SkillFanAngle), 0.f);
 }
 
 void UC_Glyph_BeaconFire::DoLeap()
 {
-	//后跃 3m（Sweep）
+	//后跃 4m（Sweep）
 	FGlyphMoveRequest Move;
 	Move.Direction = -GetOwnerForward();
 	Move.Distance = RunningConfiguration.MoveFactor;
@@ -216,28 +181,15 @@ void UC_Glyph_BeaconFire::DoLeap()
 
 void UC_Glyph_BeaconFire::DoLeapFire()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
+	const FBeaconFireLevelParams* Level = GetLevelParams(LevelParams);
+	if (!Level) return;
 
 	const FVector Forward = GetOwnerForward();
-	const FVector BaseOrigin = GetOwnerLocation()
-		+ Forward * (RunningConfiguration.HitBoxForwardOffset + 50.f)
-		+ FVector(0.f, 0.f, RunningConfiguration.HitBoxElevationOffset);
-
-	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
-	FGlyphProjectileParams BaseParams = MakeBulletParams(SpawnConfig);
-	BaseParams.Origin = BaseOrigin;
+	FGlyphProjectileParams BaseParams = MakeBulletParams();
 
 	//朝前 2/3/4 发（扇形展开）
-	const int32 Count = FMath::Max(1, LevelParams[LevelIndex].LeapBulletCount);
-	TArray<FVector> Directions;
-	Directions.Reserve(Count);
-	for (int32 Index = 0; Index < Count; ++Index)
-	{
-		const float AngleDeg = Count > 1 ? LeapFanStepDeg * (Index - (Count - 1) * 0.5f) : 0.f;
-		Directions.Add(Forward.RotateAngleAxis(AngleDeg, FVector::UpVector));
-	}
-	FireProjectileVolley(BaseParams, Directions, 0.f);
+	const int32 Count = FMath::Max(1, Level->LeapBulletCount);
+	FireProjectileVolley(BaseParams, BuildFanDirections(Forward, Count, LeapFanStepDeg), 0.f);
 }
 
 int32 UC_Glyph_BeaconFire::GetBeaconStacks() const
@@ -293,7 +245,7 @@ void UC_Glyph_BeaconFire::FireBeaconMissile()
 	Params.Duration = MissileMaxDuration;
 	Params.Size = FVector(MissileSize, MissileSize, MissileSize);
 	Params.Damage = MissileDamage;
-	Params.Attribute = EGlyphAttribute::Fire;
+	Params.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 	Params.DamageEffect = DefaultDamageEffect;
 	Params.PenetrateCount = 0;   //单体命中
 	Params.bIgnoreObstacle = true;
@@ -308,7 +260,7 @@ void UC_Glyph_BeaconFire::BaseEventReceived_Implementation(EBaseEventType EventT
 {
 	//变位：命中目标叠加烽火（1/2/3 层；按变位刻印自身等级）
 	if (EventType != EBaseEventType::OnHit) return;
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	AddBeaconStack(LevelParams[LevelIndex].VariantStacks);
+	const FBeaconFireLevelParams* Level = GetLevelParams(LevelParams);
+	if (!Level) return;
+	AddBeaconStack(Level->VariantStacks);
 }

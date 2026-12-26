@@ -9,7 +9,6 @@
 
 
 class UC_GlyphInventoryComponent;
-class UC_TravelEventComponent;
 class UGameplayAbility;
 class UAttributeSet;
 class UC_GlyphBase;
@@ -38,7 +37,6 @@ struct FGlyphStatusEntry
 	float Value = 0.f;                              //百分比 / 减伤比例（0~1）
 	double ExpireTime = 0.0;                        //世界时间；<= 0 表示不过期，直到清除
 	TWeakObjectPtr<AActor> SourceActor;             //嘲讽体
-	TWeakObjectPtr<UC_GlyphBase> SourceGlyph;       //隐身来源刻印
 	int32 SourceLevel = 0;                          //隐身来源刻印等级
 	FVector Direction = FVector::ForwardVector;     //失明盲行方向
 };
@@ -50,12 +48,19 @@ struct FGlyphDamageWatchHandle
 	bool IsValid() const { return Id > 0; }
 };
 
-//移速倍率修饰（执行期间；按 Source 清理）
+//移速倍率修饰（执行期间 / 槽位效果；按 Source 清理）
 struct FGlyphMoveSpeedModifier
 {
 	TWeakObjectPtr<const UObject> Source;
 	float Rate = 1.f;
 	double ExpireTime = 0.0;                        //世界时间；<= 0 无到期（由清理按 Source 移除）
+};
+
+//常驻减伤修饰（槽位效果用；按 Source 清理）
+struct FGlyphDamageReductionModifier
+{
+	TWeakObjectPtr<const UObject> Source;
+	float Fraction = 0.f;                           //0~1；与 Guard 状态相加后钳到 1
 };
 
 //受击回调条目
@@ -82,9 +87,6 @@ public:
 	//D1-1：库存组件不在基类无条件创建；玩家与刻印怪各自创建，小怪为空
 	UPROPERTY(VisibleAnywhere,BlueprintReadOnly)
 	TObjectPtr<UC_GlyphInventoryComponent>GlyphInventoryComponent;
-
-	UPROPERTY(BlueprintReadOnly)
-	TObjectPtr<UC_TravelEventComponent>TravelEventComponent;
 
 	UPROPERTY(EditDefaultsOnly, Category = "C|Ability")
 	TArray<TSubclassOf<UGameplayAbility>>StartupAbilities;
@@ -119,10 +121,9 @@ public:
 
 	//带载荷状态 setter（内部走状态表）
 	void SetTaunt(AActor* TauntActor, float Duration);
-	void SetInvisible(float Duration, UC_GlyphBase* SourceGlyph, int32 SourceLevel);
+	void SetInvisible(float Duration, int32 SourceLevel);
 	void SetBlinded(const FVector& Direction, float Duration);
 	AActor* GetTaunter() const;
-	UC_GlyphBase* GetInvisibleSourceGlyph() const;
 	int32 GetInvisibleSourceLevel() const;
 	FVector GetBlindDirection() const;
 
@@ -146,9 +147,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "C|Status")
 	float GetShieldAmount() const;
 
-	//移速倍率修饰（执行期间；按 Source 清理）
+	//移速倍率修饰（执行期间 / 槽位效果；按 Source 清理）
 	void AddMoveSpeedModifier(const UObject* Source, float Rate, float Duration);
 	void RemoveMoveSpeedModifiers(const UObject* Source);
+
+	//常驻减伤修饰（槽位效果；按 Source 清理；与 Guard 状态相加）
+	void AddDamageReductionModifier(const UObject* Source, float Fraction);
+	void RemoveDamageReductionModifiers(const UObject* Source);
 
 	//12 枚：击退 / 牵引位移（挂在目标角色自身计时器，不随施法者执行结束清理）
 	void ApplyKnockbackMotion(const FVector& Direction, float Distance, float Duration, float LaunchZ = 0.f);
@@ -165,11 +170,12 @@ private:
 
 	//护盾池
 	float ShieldAmount = 0.f;
-	float ShieldCap = 0.f;
 	double ShieldExpireTime = 0.0;
 
 	//移速修饰
 	TArray<FGlyphMoveSpeedModifier> MoveSpeedModifiers;
+	//常驻减伤修饰（槽位效果）
+	TArray<FGlyphDamageReductionModifier> DamageReductionModifiers;
 	bool bWasRooted = false;
 
 	//受击回调
@@ -193,5 +199,6 @@ private:
 	void PurgeExpiredStatuses() const;
 	FGlyphStatusEntry& AddOrRefreshStatus(EGlyphStatusType Type, float Value, float Duration);
 	float GetMoveSpeedRateMultiplier();
+	float GetDamageReductionModifierTotal() const;
 	void CheckInterruptOnDamaged();
 };

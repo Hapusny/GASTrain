@@ -33,6 +33,35 @@ struct FTerracottaLevelParams
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
 	bool bTauntExplode = false;
+
+	//---- 变位低配数值（按变位等级）----
+	//变位·冲撞：伤害 4/5/6、索敌 4/5/5m、L3 分裂 2 只
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	float VariantChargeDamage = 4.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	float VariantChargeSearchRadius = 400.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	int32 VariantChargeSplitCount = 0;
+
+	//变位·投石：手臂 1/2/3、单发 4/3/3
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	int32 VariantTurretArms = 1;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	float VariantTurretDamage = 4.f;
+
+	//变位·嘲讽：生命 10/15/20、持续 2/3/4s
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	float VariantTauntHealth = 10.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	float VariantTauntDuration = 2.f;
+
+	//变位·嘲讽 L3：被毁爆炸
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Terracotta")
+	bool bVariantTauntExplode = false;
 };
 
 /**
@@ -111,32 +140,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
 	float FlipDuration = 0.3f;
 
-	//变位低配表（按变位等级 1/2/3）：冲撞伤害 4/5/6、索敌 4/5/5m、L3 分裂 2×1
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<float> VariantChargeDamage;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<float> VariantChargeSearchRadius;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<int32> VariantChargeSplitCount;
-
+	//变位共享数值：分裂小撞击伤害 1、嘲讽半径 3m、L3 被毁爆炸伤害 3
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
 	float VariantChargeSplitDamage = 1.f;
-
-	//变位低配表：投石手臂 1/2/3、单发 4/3/3
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<int32> VariantTurretArms;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<float> VariantTurretDamage;
-
-	//变位低配表：嘲讽生命 10/15/20、持续 2/3/4s、范围 3m、L3 被毁 2m/3 点
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<float> VariantTauntHealth;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
-	TArray<float> VariantTauntDuration;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Terracotta")
 	float VariantTauntRadius = 300.f;

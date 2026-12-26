@@ -12,9 +12,9 @@ UC_Glyph_Rift::UC_Glyph_Rift()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].bSweepAttack = false; LevelParams[0].bStrongAttackWindow = false; LevelParams[0].StageInterval = 0.33f;
-	LevelParams[1].bSweepAttack = false; LevelParams[1].bStrongAttackWindow = false; LevelParams[1].StageInterval = 0.25f;
-	LevelParams[2].bSweepAttack = true;  LevelParams[2].bStrongAttackWindow = true;  LevelParams[2].StageInterval = 0.2f;
+	LevelParams[0].bSweepAttack = false; LevelParams[0].bStrongAttackWindow = false; LevelParams[0].StageInterval = 0.33f; LevelParams[0].VariantIgnoreResistanceChance = 0.10f;
+	LevelParams[1].bSweepAttack = false; LevelParams[1].bStrongAttackWindow = false; LevelParams[1].StageInterval = 0.25f; LevelParams[1].VariantIgnoreResistanceChance = 0.12f;
+	LevelParams[2].bSweepAttack = true;  LevelParams[2].bStrongAttackWindow = true;  LevelParams[2].StageInterval = 0.2f;  LevelParams[2].VariantIgnoreResistanceChance = 0.15f;
 
 	auto MakeAttack = [](float Damage, const FVector& Size)
 	{
@@ -32,20 +32,15 @@ UC_Glyph_Rift::UC_Glyph_Rift()
 		Ctx.DamageAttribute = EGlyphAttribute::Wind;
 		Ctx.CollisionSize = FVector(300.f, 120.f, 120.f);  //前方 3m 突刺 / 强普 3m
 		Ctx.MoveFactor = Advance;                           //每段前进 2/3/4m
-		//L3 强普：伤害 12、距离取 CollisionSize.X（3m）
+		//L3 强普：伤害 12（距离取 CollisionSize.X = 3m）
 		Ctx.SpawnActorContext.Damage = 12.f;
-		Ctx.SpawnActorContext.DamageAttribute = EGlyphAttribute::Wind;
-		Ctx.SpawnActorContext.Range = 300.f;
 		return Ctx;
 	};
 	auto MakeMove = [](float Cooldown, float Distance)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Wind;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
 		Ctx.MoveFactor = Distance;
-		Ctx.EffectTime = 0.2f;
 		return Ctx;
 	};
 
@@ -103,10 +98,12 @@ void UC_Glyph_Rift::ActivateGlyph()
 
 FGlyphConfigurationContext UC_Glyph_Rift::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
-	//变位：攻击穿透障碍 + 无视抗性概率 10/12/15%（按变位刻印自身等级，§5.3.6）
-	static const float Chances[3] = { 0.10f, 0.12f, 0.15f };
+	//变位：攻击穿透障碍 + 无视抗性概率（按变位刻印自身等级，数值见 LevelParams）
 	Context.bIgnoreObstacle = true;
-	Context.IgnoreResistanceChance = Chances[FMath::Clamp(CurrentLevel, 1, 3) - 1];
+	if (const FRiftLevelParams* Params = GetLevelParams(LevelParams))
+	{
+		Context.IgnoreResistanceChance = Params->VariantIgnoreResistanceChance;
+	}
 	return Context;
 }
 
@@ -130,8 +127,8 @@ void UC_Glyph_Rift::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 
 void UC_Glyph_Rift::DoAttackHit()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const bool bSweep = LevelParams.IsValidIndex(LevelIndex) && LevelParams[LevelIndex].bSweepAttack;
+	const FRiftLevelParams* Params = GetLevelParams(LevelParams);
+	const bool bSweep = Params && Params->bSweepAttack;
 
 	//L1/L2 前方直线突刺（受障碍阻挡；变位 bIgnoreObstacle 忽略）；L3 前方横扫（盒判定）
 	const TArray<AActor*> Targets = bSweep
@@ -142,10 +139,9 @@ void UC_Glyph_Rift::DoAttackHit()
 
 void UC_Glyph_Rift::DoSkillStage()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const FRiftLevelParams* Params = LevelParams.IsValidIndex(LevelIndex) ? &LevelParams[LevelIndex] : nullptr;
+	const FRiftLevelParams* Params = GetLevelParams(LevelParams);
 
-	//每段前方命中（8/10/12）
+	//每段前方命中（9/11/13）
 	const TArray<AActor*> Targets = HitCheckForwardLine(RunningConfiguration);
 	ApplyDamageToTargets(Targets, RunningConfiguration.Damage, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
 

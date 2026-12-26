@@ -1,6 +1,7 @@
 // D2-3：顿悟界面（融合/升级/跳过）；纯 C++ 控件树
 
 #include "UI/C_GlyphEpiphanyWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -83,11 +84,7 @@ void UC_GlyphEpiphanyWidget::BuildWidgetTree()
 
 	auto MakeLabel = [this](const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 	{
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Text));
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		return Label;
+		return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 	};
 
 	TitleText = MakeLabel(TEXT("顿悟"), 22, FLinearColor(0.95f, 0.85f, 0.4f), true);

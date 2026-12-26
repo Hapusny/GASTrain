@@ -6,7 +6,6 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/LightComponent.h"
 #include "Enemy/C_EnemyBase.h"
-#include "Enemy/C_EnemyCharacter.h"
 #include "Enemy/C_GlyphMonsterCharacter.h"
 #include "Engine/DataTable.h"
 #include "Engine/DirectionalLight.h"
@@ -77,37 +76,56 @@ namespace
 		}
 	}
 
-	//D1-4：加权无放回抽取；选中的类从池中移除，调用方需传入副本
-	TSubclassOf<UC_GlyphBase> DrawWeightedGlyph(TMap<TSubclassOf<UC_GlyphBase>, float>& Pool, FRandomStream& Random)
+	//加权随机（类键）：忽略无效类与 <=0 权重；无有效项返回空
+	template <typename KeyType>
+	KeyType PickWeightedKey(const TMap<KeyType, float>& Weights, FRandomStream& Random)
 	{
 		float TotalWeight = 0.f;
-		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : Pool)
+		for (const TPair<KeyType, float>& Pair : Weights)
 		{
 			if (IsValid(Pair.Key.Get()) && Pair.Value > 0.f)TotalWeight += Pair.Value;
 		}
-		if (TotalWeight <= 0.f)return nullptr;
+		if (TotalWeight <= 0.f)return KeyType();
 
 		const float Roll = Random.FRandRange(0.f, TotalWeight);
 		float Accumulated = 0.f;
-		TSubclassOf<UC_GlyphBase> Selected = nullptr;
-		TSubclassOf<UC_GlyphBase> LastValid = nullptr;
-
-		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : Pool)
+		KeyType LastValid;
+		for (const TPair<KeyType, float>& Pair : Weights)
 		{
 			if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
-
 			LastValid = Pair.Key;
 			Accumulated += Pair.Value;
-			if (Roll <= Accumulated)
-			{
-				Selected = Pair.Key;
-				break;
-			}
+			if (Roll <= Accumulated)return Pair.Key;
 		}
+		return LastValid;
+	}
 
-		if (!IsValid(Selected.Get()))Selected = LastValid;
+	//加权随机（float 数组）：返回下标；无有效项返回 INDEX_NONE
+	int32 PickWeightedIndex(const TArray<float>& Weights, FRandomStream& Random)
+	{
+		float TotalWeight = 0.f;
+		for (float Weight : Weights)
+		{
+			if (Weight > 0.f)TotalWeight += Weight;
+		}
+		if (TotalWeight <= 0.f)return INDEX_NONE;
+
+		const float Roll = Random.FRandRange(0.f, TotalWeight);
+		float Accumulated = 0.f;
+		for (int32 Index = 0; Index < Weights.Num(); ++Index)
+		{
+			if (Weights[Index] <= 0.f)continue;
+			Accumulated += Weights[Index];
+			if (Roll <= Accumulated)return Index;
+		}
+		return INDEX_NONE;
+	}
+
+	//D1-4：加权无放回抽取；选中的类从池中移除，调用方需传入副本
+	TSubclassOf<UC_GlyphBase> DrawWeightedGlyph(TMap<TSubclassOf<UC_GlyphBase>, float>& Pool, FRandomStream& Random)
+	{
+		const TSubclassOf<UC_GlyphBase> Selected = PickWeightedKey(Pool, Random);
 		if (IsValid(Selected.Get()))Pool.Remove(Selected);
-
 		return Selected;
 	}
 
@@ -283,103 +301,10 @@ void AC_GameMode::BuildInitialPoolOptions()
 		}
 	}
 
-	//未配置时从 GlyphWeightPool 自动生成：元素均衡默认选项 + 按 ID 排序的解锁选项
+	//未配置：C++ 默认表（GlyphBalance::BuildDefaultInitialPoolEntries）已由 ApplyCppDefaultConfig 填入
 	if (ResolvedInitialPoolOptions.Num() == 0)
 	{
-		TArray<UClass*> Classes;
-		TSet<FName> SeenIDs;
-		for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
-		{
-			UClass* GlyphClass = Pair.Key.Get();
-			if (!IsValid(GlyphClass))continue;
-
-			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
-			if (!IsValid(DefaultObject))continue;
-
-			const FName GlyphID = DefaultObject->GetGlyphID();
-			if (GlyphID.IsNone() || GlyphID == FName(TEXT("Base")))continue;
-			if (DefaultObject->GlyphAttribute == EGlyphAttribute::None)continue;
-			if (SeenIDs.Contains(GlyphID))continue;
-
-			SeenIDs.Add(GlyphID);
-			Classes.Add(GlyphClass);
-		}
-
-		Algo::SortBy(Classes, [](UClass* GlyphClass)
-		{
-			const UC_GlyphBase* DefaultObject = IsValid(GlyphClass)
-				? GlyphClass->GetDefaultObject<UC_GlyphBase>()
-				: nullptr;
-			return IsValid(DefaultObject) ? DefaultObject->GetGlyphID().ToString() : FString();
-		});
-
-		const int32 DefaultCount = FMath::Clamp(InitialPoolDefaultCount, 0, Classes.Num());
-		TSet<UClass*> UsedClasses;
-
-		//默认选项：火/水/风/土各取 1 枚，再按 ID 顺序补齐
-		const EGlyphAttribute PreferredAttributes[] = {
-			EGlyphAttribute::Fire,
-			EGlyphAttribute::Water,
-			EGlyphAttribute::Wind,
-			EGlyphAttribute::Soil
-		};
-		for (EGlyphAttribute Attribute : PreferredAttributes)
-		{
-			if (ResolvedInitialPoolOptions.Num() >= DefaultCount)break;
-
-			for (UClass* GlyphClass : Classes)
-			{
-				if (UsedClasses.Contains(GlyphClass))continue;
-
-				const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
-				if (!IsValid(DefaultObject) || DefaultObject->GlyphAttribute != Attribute)continue;
-
-				FGlyphInitialPoolOption Option;
-				Option.GlyphClass = GlyphClass;
-				Option.GlyphID = DefaultObject->GetGlyphID();
-				Option.UnlockResonance = 0;
-				ResolvedInitialPoolOptions.Add(Option);
-				UsedClasses.Add(GlyphClass);
-				break;
-			}
-		}
-
-		for (UClass* GlyphClass : Classes)
-		{
-			if (ResolvedInitialPoolOptions.Num() >= DefaultCount)break;
-			if (UsedClasses.Contains(GlyphClass))continue;
-
-			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
-			if (!IsValid(DefaultObject))continue;
-
-			FGlyphInitialPoolOption Option;
-			Option.GlyphClass = GlyphClass;
-			Option.GlyphID = DefaultObject->GetGlyphID();
-			Option.UnlockResonance = 0;
-			ResolvedInitialPoolOptions.Add(Option);
-			UsedClasses.Add(GlyphClass);
-		}
-
-		//解锁选项：按阈值升序对应剩余刻印
-		TArray<int32> Thresholds = InitialPoolUnlockThresholds;
-		Algo::Sort(Thresholds);
-		int32 ThresholdIndex = 0;
-		for (UClass* GlyphClass : Classes)
-		{
-			if (UsedClasses.Contains(GlyphClass))continue;
-			if (!Thresholds.IsValidIndex(ThresholdIndex))break;
-
-			const UC_GlyphBase* DefaultObject = GlyphClass->GetDefaultObject<UC_GlyphBase>();
-			if (!IsValid(DefaultObject))continue;
-
-			FGlyphInitialPoolOption Option;
-			Option.GlyphClass = GlyphClass;
-			Option.GlyphID = DefaultObject->GetGlyphID();
-			Option.UnlockResonance = FMath::Max(1, Thresholds[ThresholdIndex]);
-			ResolvedInitialPoolOptions.Add(Option);
-			UsedClasses.Add(GlyphClass);
-			++ThresholdIndex;
-		}
+		UE_LOG(LogGlyph, Warning, TEXT("Initial pool has no entries; configure InitialPoolEntries"));
 	}
 
 	RefreshInitialPoolUnlocks();
@@ -457,12 +382,7 @@ bool AC_GameMode::IsInitialPoolUnlocked(FName GlyphID) const
 {
 	const FGlyphInitialPoolOption* Option = ResolvedInitialPoolOptions.FindByPredicate(
 		[GlyphID](const FGlyphInitialPoolOption& Entry) { return Entry.GlyphID == GlyphID; });
-	if (!Option)return false;
-
-	if (Option->UnlockResonance <= 0)return true;
-
-	//平衡规则：新刻印按「对应刻印自身残响」解锁
-	return GetResonanceCount(GlyphID) >= Option->UnlockResonance;
+	return Option && Option->bUnlocked;
 }
 
 TArray<FGlyphInitialPoolOption> AC_GameMode::GetInitialPoolOptions() const
@@ -478,15 +398,6 @@ int32 AC_GameMode::GetMetaSaveVersion() const
 bool AC_GameMode::AreHintsSeen() const
 {
 	return IsValid(MetaSave) && MetaSave->bHintsSeen;
-}
-
-void AC_GameMode::MarkHintsSeen()
-{
-	if (!IsValid(MetaSave))LoadMetaProgress();
-	if (!IsValid(MetaSave))return;
-
-	MetaSave->bHintsSeen = true;
-	UE_LOG(LogGlyph, Log, TEXT("Hints marked seen (saved at next save point)"));
 }
 
 const TMap<FName, int32>& AC_GameMode::GetResonanceMap() const
@@ -999,8 +910,7 @@ void AC_GameMode::TriggerEpiphany(bool bLayerEnd)
 
     if (bLayerEnd)
     {
-        bEpiphanyActive = true;
-        bEpiphanyLayerEnd = true;
+        //层末顿悟：标志由 EnterPhase(Epiphany) 统一写入
         SetPhase(EGamePhase::Epiphany);
         return;
     }
@@ -1044,38 +954,12 @@ void AC_GameMode::HandlePlayerDeath()
 	SaveMetaProgress();
 }
 
-void AC_GameMode::RequestRestart()
+bool AC_GameMode::ReloadCurrentLevel(bool bStartLoop, const TCHAR* Context)
 {
 	if (CurrentPhase != EGamePhase::PlayerDeath && CurrentPhase != EGamePhase::Victory)
 	{
-		UE_LOG(LogGlyph, Warning, TEXT("Restart rejected: Phase=%s (only PlayerDeath/Victory can restart)"),
-			*GetPhaseName(CurrentPhase));
-		return;
-	}
-
-	if (bRestartRequested)return;
-	bRestartRequested = true;
-
-	const FString LevelName = UGameplayStatics::GetCurrentLevelName(this, true);
-	if (LevelName.IsEmpty())
-	{
-		UE_LOG(LogGlyph, Error, TEXT("Restart failed: current level name is empty"));
-		bRestartRequested = false;
-		return;
-	}
-
-	//流程控制：结算界面处于暂停状态，重载前先解除；带 StartLoop=1 直接进入循环（跳过开始界面）
-	UGameplayStatics::SetGamePaused(this, false);
-	UE_LOG(LogGlyph, Log, TEXT("Restarting run: Level=%s (StartLoop=1)"), *LevelName);
-	UGameplayStatics::OpenLevel(this, FName(*LevelName), true, TEXT("StartLoop=1"));
-}
-
-bool AC_GameMode::ReturnToStartScreen()
-{
-	if (CurrentPhase != EGamePhase::PlayerDeath && CurrentPhase != EGamePhase::Victory)
-	{
-		UE_LOG(LogGlyph, Warning, TEXT("ReturnToStartScreen rejected: Phase=%s (only PlayerDeath/Victory)"),
-			*GetPhaseName(CurrentPhase));
+		UE_LOG(LogGlyph, Warning, TEXT("%s rejected: Phase=%s (only PlayerDeath/Victory)"),
+			Context, *GetPhaseName(CurrentPhase));
 		return false;
 	}
 
@@ -1085,16 +969,34 @@ bool AC_GameMode::ReturnToStartScreen()
 	const FString LevelName = UGameplayStatics::GetCurrentLevelName(this, true);
 	if (LevelName.IsEmpty())
 	{
-		UE_LOG(LogGlyph, Error, TEXT("ReturnToStartScreen failed: current level name is empty"));
+		UE_LOG(LogGlyph, Error, TEXT("%s failed: current level name is empty"), Context);
 		bRestartRequested = false;
 		return false;
 	}
 
-	//流程控制：重载当前关卡（不带 StartLoop）→ 新 GameMode 进入 StartScreen 开始界面
+	//流程控制：结算界面处于暂停状态，重载前先解除
 	UGameplayStatics::SetGamePaused(this, false);
-	UE_LOG(LogGlyph, Log, TEXT("Returning to start screen: Level=%s"), *LevelName);
-	UGameplayStatics::OpenLevel(this, FName(*LevelName));
+	if (bStartLoop)
+	{
+		UE_LOG(LogGlyph, Log, TEXT("%s: Level=%s (StartLoop=1)"), Context, *LevelName);
+		UGameplayStatics::OpenLevel(this, FName(*LevelName), true, TEXT("StartLoop=1"));
+	}
+	else
+	{
+		UE_LOG(LogGlyph, Log, TEXT("%s: Level=%s"), Context, *LevelName);
+		UGameplayStatics::OpenLevel(this, FName(*LevelName));
+	}
 	return true;
+}
+
+void AC_GameMode::RequestRestart()
+{
+	ReloadCurrentLevel(true, TEXT("Restart"));
+}
+
+bool AC_GameMode::ReturnToStartScreen()
+{
+	return ReloadCurrentLevel(false, TEXT("ReturnToStartScreen"));
 }
 
 void AC_GameMode::SetForcedBossSize(EBossSize Size)
@@ -1663,7 +1565,6 @@ void AC_GameMode::SpawnBoss()
     }
 
     BossEnemy = Boss;
-    LastBossSize = BossSize;
 
     UE_LOG(LogGlyph, Log, TEXT("BossWave spawned: %s (Layer=%d Size=%s Slots=%d GlyphLevel=%d Affixes=%d Dominant=%s LayerHealth=%.2f SizeHealth=%.2f)"),
         *GetNameSafe(Boss), CurrentLayer, *GetBossSizeName(BossSize), Assignments.Num(),
@@ -1730,60 +1631,13 @@ void AC_GameMode::ApplyBossResistances(AC_EnemyBase* Boss) const
 
 TSubclassOf<AC_EnemyBase> AC_GameMode::PickMobClass(const FLayerConfig& Config)
 {
-    float TotalWeight = 0.f;
-    for (const TPair<TSubclassOf<AC_EnemyBase>, float>& Pair : Config.MobWeight)
-    {
-        if (IsValid(Pair.Key.Get()) && Pair.Value > 0.f)
-        {
-            TotalWeight += Pair.Value;
-        }
-    }
-    if (TotalWeight <= 0.f)return nullptr;
-
-    const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
-    float Accumulated = 0.f;
-    TSubclassOf<AC_EnemyBase> LastValid = nullptr;
-
-    for (const TPair<TSubclassOf<AC_EnemyBase>, float>& Pair : Config.MobWeight)
-    {
-        if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
-
-        LastValid = Pair.Key;
-        Accumulated += Pair.Value;
-        if (Roll <= Accumulated)
-        {
-            return Pair.Key;
-        }
-    }
-
-    return LastValid;
+    return PickWeightedKey(Config.MobWeight, RandomStream);
 }
 
 int32 AC_GameMode::RollMobGlyphLevel()
 {
-    float TotalWeight = 0.f;
-    for (float Weight : MobGlyphLevelWeights)
-    {
-        if (Weight > 0.f)TotalWeight += Weight;
-    }
-    if (TotalWeight <= 0.f)return 0;
-
-    const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
-    float Accumulated = 0.f;
-
-    for (int32 Index = 0; Index < MobGlyphLevelWeights.Num(); ++Index)
-    {
-        const float Weight = FMath::Max(0.f, MobGlyphLevelWeights[Index]);
-        if (Weight <= 0.f)continue;
-
-        Accumulated += Weight;
-        if (Roll <= Accumulated)
-        {
-            return Index + 1;
-        }
-    }
-
-    return MobGlyphLevelWeights.Num();
+    const int32 Index = PickWeightedIndex(MobGlyphLevelWeights, RandomStream);
+    return Index == INDEX_NONE ? (MobGlyphLevelWeights.Num() > 0 ? MobGlyphLevelWeights.Num() : 0) : Index + 1;
 }
 
 void AC_GameMode::TryRollMobDrop()
@@ -1835,27 +1689,7 @@ void AC_GameMode::TryRollMobEpiphany()
 TSubclassOf<UC_GlyphBase> AC_GameMode::PickDropGlyphClass()
 {
     //D2-2：掉落不消耗权重池；类型权重与 Boss 抽取一致
-    float TotalWeight = 0.f;
-    for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
-    {
-        if (IsValid(Pair.Key.Get()) && Pair.Value > 0.f)TotalWeight += Pair.Value;
-    }
-    if (TotalWeight <= 0.f)return nullptr;
-
-    const float Roll = RandomStream.FRandRange(0.f, TotalWeight);
-    float Accumulated = 0.f;
-    TSubclassOf<UC_GlyphBase> LastValid = nullptr;
-
-    for (const TPair<TSubclassOf<UC_GlyphBase>, float>& Pair : GlyphWeightPool)
-    {
-        if (!IsValid(Pair.Key.Get()) || Pair.Value <= 0.f)continue;
-
-        LastValid = Pair.Key;
-        Accumulated += Pair.Value;
-        if (Roll <= Accumulated)return Pair.Key;
-    }
-
-    return LastValid;
+    return PickWeightedKey(GlyphWeightPool, RandomStream);
 }
 
 FVector AC_GameMode::GetFlowOrigin() const
@@ -2151,72 +1985,12 @@ bool AC_GameMode::ValidateFlowConfig(TArray<FString>& OutWarnings) const
         }
     }
 
-    for (int32 Threshold : InitialPoolUnlockThresholds)
-    {
-        if (Threshold <= 0)
-        {
-            OutWarnings.Add(FString::Printf(TEXT("InitialPoolUnlockThresholds contains non-positive value %d"), Threshold));
-        }
-    }
-
     for (const FString& Warning : OutWarnings)
     {
         UE_LOG(LogGlyph, Warning, TEXT("FlowConfig: %s"), *Warning);
     }
 
     return OutWarnings.Num() == 0;
-}
-
-AC_EnemyCharacter* AC_GameMode::SpawnEnemy(TSubclassOf<AC_EnemyCharacter> ActorClass, FVector Location, TArray<float> Values, TMap<TSubclassOf<UC_GlyphBase>, float>GlyphPool)
-{
-    UWorld* World = GetWorld();
-    AC_EnemyCharacter* Actor = nullptr;
-    if (!IsValid(World)) {
-        UE_LOG(LogGlyph, Warning, TEXT("SpawnEnemy rejected: world is invalid"));
-        return Actor;
-    }
-
-    if (!IsValid(ActorClass)) {
-        UE_LOG(LogGlyph, Warning, TEXT("SpawnEnemy rejected: actor class is null"));
-        return Actor;
-    }
-    Actor = World->SpawnActor<AC_EnemyCharacter>(ActorClass, Location,FRotator(0.f,0.f,0.f));
-    if (!IsValid(Actor)) {
-        UE_LOG(LogGlyph, Warning, TEXT("SpawnEnemy rejected: spawn failed (Class=%s)"), *GetNameSafe(ActorClass.Get()));
-        return Actor;
-    }
-
-    //M-01：所有生成路径统一登记，保证 GetEnemyCount 准确
-    if (GetEnemyCount() == 0)bWaveFinishedBroadcast = false;
-    Enemys.AddUnique(MakeWeakObjectPtr<AC_EnemyBase>(Actor));
-    UE_LOG(LogGlyph, Log, TEXT("Enemy spawned: Class=%s Location=%s registered=%d"),
-        *GetNameSafe(ActorClass.Get()), *Location.ToCompactString(), GetEnemyCount());
-
-    if (Values.Num() == 0) return Actor;
-
-    // 1. 计算总权重
-    float TotalWeight = 0.0f;
-    for (float Weight : Values)TotalWeight += Weight;
-
-    // 2. 生成随机数 [0, TotalWeight)
-    float RandomValue = FMath::FRandRange(0.0f, TotalWeight);
-
-    // 3. 遍历找到对应索引
-    float Cumulative = 0.0f;
-    for (int32 i = 0; i < Values.Num(); i++)
-    {
-        Cumulative += Values[i];
-        if (RandomValue < Cumulative)
-        {
-            Actor->GiveGlyph(i + 1, GlyphPool);
-            return Actor;
-        }
-    }
-
-    // 保底返回最后一个（浮点误差兜底）
-    Actor->GiveGlyph(Values.Num(), GlyphPool);
-
-    return Actor;
 }
 
 void AC_GameMode::AddPheromoneForKill(const FGlyphKillSource& KillSource)

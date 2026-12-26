@@ -35,11 +35,6 @@ bool UGlyphSaveGame::AddResonance(FName GlyphID, int32 Amount)
 	return true;
 }
 
-bool UGlyphSaveGame::IsUnlockedForInitialPool(FName GlyphID) const
-{
-	return UnlockedInitialPool.Contains(GlyphID);
-}
-
 bool UGlyphSaveGame::SaveToSlot(const FString& SlotName)
 {
 	if (SlotName.IsEmpty())

@@ -14,19 +14,22 @@ UC_Glyph_Dewdrop::UC_Glyph_Dewdrop()
 	//分级结构参数
 	LevelParams.SetNum(3);
 	LevelParams[0].OrbCount = 1; LevelParams[0].bCanMerge = false;
+	LevelParams[0].VariantStageCount = 1; LevelParams[0].VariantStage1DamageRate = 1.5f;
 	LevelParams[1].OrbCount = 2; LevelParams[1].bCanMerge = false;
+	LevelParams[1].VariantStageCount = 1; LevelParams[1].VariantStage1DamageRate = 1.6f;
+	LevelParams[1].VariantStage1CollisionSizeRate = 1.25f; LevelParams[1].VariantStage1SizeRate = 1.25f;
 	LevelParams[2].OrbCount = 3; LevelParams[2].bCanMerge = true;
+	LevelParams[2].VariantStageCount = 2;
+	LevelParams[2].VariantStage1DamageRate = 1.25f; LevelParams[2].VariantStage1SizeRate = 1.2f;
+	LevelParams[2].VariantStage2DamageRate = 1.4f;  LevelParams[2].VariantStage2SizeRate = 1.25f;
+	LevelParams[2].VariantKnockback = 300.f;
 
 	auto MakeAttack = [](float Damage, float ChargeTime)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Damage = Damage;                                    //蓄力水球伤害 10/12/15（蓄满 ×2）
 		Ctx.DamageAttribute = EGlyphAttribute::Water;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.EffectTime = 0.8f;
 		FGlyphSpawnActorContext Spawn;
-		Spawn.Damage = Damage;
-		Spawn.DamageAttribute = EGlyphAttribute::Water;
 		Spawn.FireSpeed = 1000.f;                               //10m/s
 		Spawn.Range = 800.f;                                    //8m
 		Spawn.Size = FVector(1.f, 1.f, 1.f);
@@ -43,10 +46,7 @@ UC_Glyph_Dewdrop::UC_Glyph_Dewdrop()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.Damage = Damage;
-		Ctx.DamageAttribute = EGlyphAttribute::Water;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.EffectTime = Duration;                              //环绕持续 2/2.5/3s
+		Ctx.EffectTime = Duration;                              //环绕持续 4/5/6s
 		FGlyphSpawnActorContext Spawn;
 		Spawn.Damage = Damage;
 		Spawn.DamageAttribute = EGlyphAttribute::Water;
@@ -58,9 +58,7 @@ UC_Glyph_Dewdrop::UC_Glyph_Dewdrop()
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = Cooldown;
-		Ctx.DamageAttribute = EGlyphAttribute::Water;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.EffectTime = InvisibleDuration;                     //隐身 2/2.5/3s
+		Ctx.EffectTime = InvisibleDuration;                     //隐身 2.5/3/3.5s
 		return Ctx;
 	};
 
@@ -110,41 +108,28 @@ void UC_Glyph_Dewdrop::ActivateGlyph()
 
 FGlyphConfigurationContext UC_Glyph_Dewdrop::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
-	//变位：为本位追加蓄力段（按变位刻印自身等级，§5.3.3 / §8-9）
-	// L1：1 段 DamageRate 1.5（+50%）
-	// L2：1 段 DamageRate 1.6（+60%）+ 范围扩大（CollisionSizeRate / SpawnActorSizeRate = 1.25）
-	// L3：2 段 —— 第一段 DamageRate 1.25 + 体积 ×1.2，第二段 DamageRate 1.4（1.25 × 1.4 = 1.75 合计 +75%）+ 体积 ×1.25（合计 ×1.5）+ 蓄满击退 300
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (LevelIndex == 0)
-	{
-		FGlyphChargeContext Stage;
-		Stage.ChargeTime = VariantStageChargeTime;
-		Stage.DamageRate = 1.5f;
-		Context.ChargeContexts.Add(Stage);
-	}
-	else if (LevelIndex == 1)
-	{
-		FGlyphChargeContext Stage;
-		Stage.ChargeTime = VariantStageChargeTime;
-		Stage.DamageRate = 1.6f;
-		Stage.CollisionSizeRate = VariantRangeExpandRate;
-		Stage.SpawnActorSizeRate = VariantRangeExpandRate;
-		Context.ChargeContexts.Add(Stage);
-	}
-	else
-	{
-		FGlyphChargeContext Stage1;
-		Stage1.ChargeTime = VariantStageChargeTime;
-		Stage1.DamageRate = 1.25f;
-		Stage1.SpawnActorSizeRate = 1.2f;
-		Context.ChargeContexts.Add(Stage1);
+	//变位：为本位追加蓄力段（按变位刻印自身等级，数值见 LevelParams）
+	const FDewdropLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return Context;
 
-		FGlyphChargeContext Stage2;
-		Stage2.ChargeTime = VariantStageChargeTime;
-		Stage2.DamageRate = 1.4f;
-		Stage2.SpawnActorSizeRate = 1.25f;
-		Stage2.KnockbackDistance = 300.f;
-		Context.ChargeContexts.Add(Stage2);
+	const int32 StageCount = FMath::Clamp(Params->VariantStageCount, 0, 2);
+	if (StageCount >= 1)
+	{
+		FGlyphChargeContext Stage;
+		Stage.ChargeTime = VariantStageChargeTime;
+		Stage.DamageRate = Params->VariantStage1DamageRate;
+		Stage.CollisionSizeRate = Params->VariantStage1CollisionSizeRate;
+		Stage.SpawnActorSizeRate = Params->VariantStage1SizeRate;
+		Context.ChargeContexts.Add(Stage);
+	}
+	if (StageCount >= 2)
+	{
+		FGlyphChargeContext Stage;
+		Stage.ChargeTime = VariantStageChargeTime;
+		Stage.DamageRate = Params->VariantStage2DamageRate;
+		Stage.SpawnActorSizeRate = Params->VariantStage2SizeRate;
+		Stage.KnockbackDistance = Params->VariantKnockback;
+		Context.ChargeContexts.Add(Stage);
 	}
 	return Context;
 }
@@ -168,52 +153,38 @@ void UC_Glyph_Dewdrop::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 void UC_Glyph_Dewdrop::DoFire()
 {
 	//直线水球：伤害 = Context.Damage（蓄力后 10→20 线性）；体积 = SpawnActorContext.Size（×1.0→1.5）
-	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
-
 	FGlyphProjectileParams Params;
-	Params.Motion = EGlyphProjectileMotion::Linear;
-	Params.Origin = GetOwnerLocation() + GetOwnerForward() * 50.f;
-	Params.Direction = GetOwnerForward();
-	Params.Speed = SpawnConfig.FireSpeed;
-	Params.Range = SpawnConfig.Range;
-	Params.Size = SpawnConfig.Size;
+	FillProjectileParams(Params, GetProjectileOrigin(), GetOwnerForward());
 	Params.Damage = RunningConfiguration.Damage;
 	Params.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
-	Params.DamageEffect = DefaultDamageEffect;
-	Params.PenetrateCount = 0;
-	Params.KnockbackDistance = SpawnConfig.KnockbackDistance;   //变位 L3 蓄满叠加的击退
-	Params.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
+	Params.KnockbackDistance = RunningConfiguration.SpawnActorContext.KnockbackDistance;   //变位 L3 蓄满叠加的击退
 	SpawnProjectile(Params);
 }
 
 void UC_Glyph_Dewdrop::DoSpawnOrbiters()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FDewdropLevelParams& Params = LevelParams[LevelIndex];
+	const FDewdropLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
 
 	//清除已失效记录
 	ActiveOrbiters.RemoveAll([](const TWeakObjectPtr<AC_GlyphProjectile>& Orbiter) { return !IsValid(Orbiter.Get()); });
 
-	const int32 Count = FMath::Max(1, Params.OrbCount);
+	const int32 Count = FMath::Max(1, Params->OrbCount);
 	const float Duration = RunningConfiguration.EffectTime > 0.f ? RunningConfiguration.EffectTime : 2.f;
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		FGlyphProjectileParams Projectile;
+		FillProjectileParams(Projectile, GetOwnerLocation(), GetOwnerForward());
 		Projectile.Motion = EGlyphProjectileMotion::Orbit;
-		Projectile.Origin = GetOwnerLocation();
 		Projectile.OrbitRadius = OrbitRadius;
 		Projectile.OrbitAngleSpeed = OrbitAngleSpeed;
 		Projectile.OrbitAngle = 360.f / static_cast<float>(Count) * Index;
 		Projectile.Duration = Duration;
 		Projectile.Size = SpawnConfig.Size;
 		Projectile.Damage = SpawnConfig.Damage;
-		Projectile.Attribute = SpawnConfig.DamageAttribute != EGlyphAttribute::None ? SpawnConfig.DamageAttribute : GlyphAttribute;
-		Projectile.DamageEffect = DefaultDamageEffect;
 		Projectile.PenetrateCount = 0;   //命中消耗（命中销毁）
 		Projectile.bConsumeOnHit = true;
-		Projectile.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
 
 		if (AC_GlyphProjectile* Orbiter = SpawnProjectile(Projectile))
 		{
@@ -221,8 +192,8 @@ void UC_Glyph_Dewdrop::DoSpawnOrbiters()
 		}
 	}
 
-	//L3：开连段窗口（3s 内再次按技能 → ExecuteComboStage(1) 合体；过期则结算冷却并结束）
-	if (Params.bCanMerge)
+	//L3：开连段窗口（6s 内再次按技能 → ExecuteComboStage(1) 合体；过期则结算冷却并结束）
+	if (Params->bCanMerge)
 	{
 		OpenComboWindow(0);
 	}
@@ -256,18 +227,12 @@ void UC_Glyph_Dewdrop::DoMerge()
 	{
 		const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
 		FGlyphProjectileParams Params;
-		Params.Motion = EGlyphProjectileMotion::Linear;
-		Params.Origin = GetOwnerLocation() + GetOwnerForward() * 50.f;
-		Params.Direction = GetOwnerForward();
+		FillProjectileParams(Params, GetProjectileOrigin(), GetOwnerForward());
 		Params.Speed = MergeSpeed;
 		Params.Range = MergeRange;
 		Params.Size = FVector(MergeSize, MergeSize, MergeSize);
 		Params.Damage = SpawnConfig.Damage * FMath::Min(Remaining, 3);
-		Params.Attribute = SpawnConfig.DamageAttribute != EGlyphAttribute::None ? SpawnConfig.DamageAttribute : GlyphAttribute;
-		Params.DamageEffect = DefaultDamageEffect;
-		Params.PenetrateCount = 0;             //无穿透
 		Params.KnockbackDistance = MergeKnockback;
-		Params.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
 		SpawnProjectile(Params);
 	}
 

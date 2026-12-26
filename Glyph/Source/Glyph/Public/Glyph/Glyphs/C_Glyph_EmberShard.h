@@ -6,6 +6,15 @@
 #include "Glyph/C_GlyphBase.h"
 #include "C_Glyph_EmberShard.generated.h"
 
+//技能粉尘布置
+UENUM(BlueprintType)
+enum class EEmberDustPattern : uint8
+{
+	ForwardCluster, //前方 2m 一簇（3 颗横向排列）
+	Ring45,         //周身 2m 环 4 颗（45° 起每 90°）
+	Ring0           //周身 2m 环 5 颗（每 72°）
+};
+
 //燃屑分级结构参数（§5.3.2）
 USTRUCT(BlueprintType)
 struct FEmberShardLevelParams
@@ -16,13 +25,9 @@ struct FEmberShardLevelParams
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|EmberShard")
 	int32 DustCount = 3;
 
-	//技能：粉尘布置（0 = 前方 2m 一簇；1 = 周身 2m 环 4 颗；2 = 周身 2m 环 5 颗）
+	//技能：粉尘布置
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|EmberShard")
-	int32 DustPattern = 0;
-
-	//技能：L3 追加近身炸气（半径 2m、5 点即时伤害 = Config.CollisionSize.X / Config.Damage）
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|EmberShard")
-	bool bBlast = false;
+	EEmberDustPattern DustPattern = EEmberDustPattern::ForwardCluster;
 
 	//变位：攻击命中 / 位移轨迹每次生成的粉尘数量（1 / 1 / 2）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|EmberShard")

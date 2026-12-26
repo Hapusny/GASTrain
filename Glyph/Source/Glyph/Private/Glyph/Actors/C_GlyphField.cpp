@@ -56,7 +56,6 @@ AC_GlyphField::AC_GlyphField()
 	EndSphereMeshB->SetVisibility(false);
 	if (SphereMesh.Succeeded()) EndSphereMeshB->SetStaticMesh(SphereMesh.Object);
 
-	SpawnActorType = EGlyphSpawnActorType::None;
 }
 
 void AC_GlyphField::InitField(const FGlyphFieldParams& InParams, UC_GlyphBase* InGlyph, AC_BaseCharacter* InOwnerCharacter)

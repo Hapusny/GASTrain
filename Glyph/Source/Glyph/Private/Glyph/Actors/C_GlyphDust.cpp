@@ -53,7 +53,6 @@ AC_GlyphDust::AC_GlyphDust()
 	CoreMeshComponent->SetRelativeScale3D(FVector(0.35f));
 	if (SphereMesh.Succeeded()) CoreMeshComponent->SetStaticMesh(SphereMesh.Object);
 
-	SpawnActorType = EGlyphSpawnActorType::None;
 }
 
 void AC_GlyphDust::InitDust(const FGlyphDustParams& InParams, UC_GlyphBase* InOwnerGlyph, AC_BaseCharacter* InCaster, TSubclassOf<UGameplayEffect> FallbackDamageEffect)

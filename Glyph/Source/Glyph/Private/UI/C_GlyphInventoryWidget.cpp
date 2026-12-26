@@ -1,6 +1,7 @@
 // 融合与瞬切：刻印库面板（纯 C++ 控件树：左侧瞬切记录 6 格 + 中间库存 8 格 + 右侧放置位 6 格 + 保存按钮）
 
 #include "UI/C_GlyphInventoryWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -129,11 +130,7 @@ void UC_GlyphInventoryWidget::NativeDestruct()
 
 UTextBlock* UC_GlyphInventoryWidget::MakeLabel(const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 {
-	UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-	Label->SetText(FText::FromString(Text));
-	Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-	Label->SetColorAndOpacity(FSlateColor(Color));
-	return Label;
+	return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 }
 
 void UC_GlyphInventoryWidget::BuildWidgetTree()

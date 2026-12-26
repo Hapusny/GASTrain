@@ -1,6 +1,7 @@
 // 测试关卡：底部 6 格刻印编辑条（纯 C++ 控件树；Tab 进出编辑模式）
 
 #include "UI/C_TestRangeWidget.h"
+#include "UI/GlyphUIUtils.h"
 
 #include "Algo/Sort.h"
 #include "Blueprint/WidgetTree.h"
@@ -315,11 +316,7 @@ void UC_TestRangeWidget::BuildWidgetTree()
 
 UTextBlock* UC_TestRangeWidget::MakeLabel(const FString& Text, int32 FontSize, const FLinearColor& Color, bool bBold)
 {
-	UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-	Label->SetText(FText::FromString(Text));
-	Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular")), FontSize));
-	Label->SetColorAndOpacity(FSlateColor(Color));
-	return Label;
+	return GlyphUI::MakeLabel(WidgetTree, Text, FontSize, Color, bBold);
 }
 
 UC_TestRangeButton* UC_TestRangeWidget::MakeChoiceButton(const FString& Label, const FLinearColor& Background, bool bEnabled)
@@ -742,26 +739,7 @@ void UC_TestRangeWidget::CollectGlyphClasses()
 
 FString UC_TestRangeWidget::GetGlyphDisplayName(FName GlyphID)
 {
-	struct FEntry { const TCHAR* ID; const TCHAR* Name; };
-	static const FEntry Entries[] = {
-		{ TEXT("FireScar"), TEXT("火痕") },
-		{ TEXT("EmberShard"), TEXT("燃屑") },
-		{ TEXT("Dewdrop"), TEXT("露珠") },
-		{ TEXT("Soak"), TEXT("浸润") },
-		{ TEXT("Zephyr"), TEXT("轻风") },
-		{ TEXT("Rift"), TEXT("间隙") },
-		{ TEXT("Gravel"), TEXT("沉砾") },
-		{ TEXT("Slab"), TEXT("岩片") },
-		{ TEXT("Terracotta"), TEXT("陶俑") },
-		{ TEXT("TideMist"), TEXT("潮雾") },
-		{ TEXT("Echo"), TEXT("回音") },
-		{ TEXT("BeaconFire"), TEXT("连烽") },
-	};
-	for (const FEntry& Entry : Entries)
-	{
-		if (GlyphID == FName(Entry.ID))return FString(Entry.Name);
-	}
-	return GlyphID.ToString();
+	return UC_GlyphBase::GetDisplayNameForID(GlyphID);
 }
 
 FString UC_TestRangeWidget::GetPositionLabel(EGlyphType SlotType)

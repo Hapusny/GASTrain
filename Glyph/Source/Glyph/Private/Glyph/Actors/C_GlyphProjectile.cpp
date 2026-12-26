@@ -68,7 +68,6 @@ AC_GlyphProjectile::AC_GlyphProjectile()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CrossCubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CrossCubeMesh.Succeeded()) CrossMeshComponent->SetStaticMesh(CrossCubeMesh.Object);
 
-	SpawnActorType = EGlyphSpawnActorType::None;
 }
 
 void AC_GlyphProjectile::InitProjectile(const FGlyphProjectileParams& InParams, UC_GlyphBase* InGlyph, AC_BaseCharacter* InOwnerCharacter)
@@ -79,7 +78,6 @@ void AC_GlyphProjectile::InitProjectile(const FGlyphProjectileParams& InParams, 
 
 	Damage = Params.Damage;
 	DamageAttribute = Params.Attribute;
-	FireSpeed = Params.Speed;
 	Motion = Params.Motion;
 	CollisionShape = Params.CollisionShape;
 

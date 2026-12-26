@@ -17,14 +17,11 @@ UC_Glyph_FireScar::UC_Glyph_FireScar()
 	static ConstructorHelpers::FClassFinder<UGameplayEffect> FireDOTFinder(TEXT("/Game/Game/AbilitySystem/Effect/DOT/GE_FireDOT"));
 	if (FireDOTFinder.Succeeded()) FireDOTEffect = FireDOTFinder.Class;
 
-	//变位：火痕放入变位槽时的灼烧层数（按变位等级 1/2/4）
-	VariantFireDOTStacks = { 1, 2, 4 };
-
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].bRadialAttack = false; LevelParams[0].bCrossProjectile = false; LevelParams[0].bTrailField = false;
-	LevelParams[1].bRadialAttack = false; LevelParams[1].bCrossProjectile = true;  LevelParams[1].bTrailField = false;
-	LevelParams[2].bRadialAttack = true;  LevelParams[2].bCrossProjectile = false; LevelParams[2].bTrailField = true;
+	LevelParams[0].bRadialAttack = false; LevelParams[0].bCrossProjectile = false; LevelParams[0].bTrailField = false; LevelParams[0].VariantFireDOTStacks = 1;
+	LevelParams[1].bRadialAttack = false; LevelParams[1].bCrossProjectile = true;  LevelParams[1].bTrailField = false; LevelParams[1].VariantFireDOTStacks = 2;
+	LevelParams[2].bRadialAttack = true;  LevelParams[2].bCrossProjectile = false; LevelParams[2].bTrailField = true;  LevelParams[2].VariantFireDOTStacks = 4;
 
 	auto MakeCtx = [](float Damage, const FVector& Size, float Cooldown = 0.f, float MoveFactor = 0.f, float EffectTime = 0.f)
 	{
@@ -115,8 +112,8 @@ void UC_Glyph_FireScar::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 void UC_Glyph_FireScar::DoAttackHit()
 {
 	//普攻：L1/L2 前方盒判定；L3 以自身为圆心球判定（CollisionSize.X = 半径）
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const bool bRadial = LevelParams.IsValidIndex(LevelIndex) && LevelParams[LevelIndex].bRadialAttack;
+	const FFireScarLevelParams* Params = GetLevelParams(LevelParams);
+	const bool bRadial = Params && Params->bRadialAttack;
 	const TArray<AActor*> Targets = bRadial
 		? HitCheckRadialSphere(RunningConfiguration, true)
 		: HitCheckForwardBox(RunningConfiguration, true);
@@ -130,31 +127,18 @@ void UC_Glyph_FireScar::DoSkillStrike()
 	ApplyDamageToTargets(Targets, RunningConfiguration.Damage, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
 
 	//剑气投射物（12m/s、8m；L2 十字判定）；L3 每段 1 道共 3 道
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const bool bCross = LevelParams.IsValidIndex(LevelIndex) && LevelParams[LevelIndex].bCrossProjectile;
-	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
+	const FFireScarLevelParams* LevelParamsPtr = GetLevelParams(LevelParams);
+	const bool bCross = LevelParamsPtr && LevelParamsPtr->bCrossProjectile;
 
 	FGlyphProjectileParams Params;
-	Params.Motion = EGlyphProjectileMotion::Linear;
-	Params.Origin = GetOwnerLocation()
-		+ GetOwnerForward() * (RunningConfiguration.HitBoxForwardOffset + 50.f)
-		+ FVector(0.f, 0.f, RunningConfiguration.HitBoxElevationOffset);
-	Params.Direction = GetOwnerForward();
-	Params.Speed = SpawnConfig.FireSpeed;
-	Params.Range = SpawnConfig.Range;
-	Params.Size = SpawnConfig.Size;
-	Params.Damage = SpawnConfig.Damage;
-	Params.Attribute = SpawnConfig.DamageAttribute != EGlyphAttribute::None ? SpawnConfig.DamageAttribute : RunningConfiguration.DamageAttribute;
-	Params.DamageEffect = DefaultDamageEffect;
-	Params.PenetrateCount = 0;
+	FillProjectileParams(Params, GetProjectileOrigin(), GetOwnerForward());
 	Params.CollisionShape = bCross ? EGlyphProjectileShape::Cross : EGlyphProjectileShape::Sphere;
-	Params.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
 	SpawnProjectile(Params);
 }
 
 void UC_Glyph_FireScar::DoThrust()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
+	const FFireScarLevelParams* Params = GetLevelParams(LevelParams);
 	const FVector Forward = GetOwnerForward();
 	const FVector StartLocation = GetOwnerLocation();
 
@@ -171,7 +155,7 @@ void UC_Glyph_FireScar::DoThrust()
 	MoveOwner(Move);
 
 	//L3：沿突刺路径生成剑痕场（宽 1.5m、2s、每秒 3 次、每次 2 点）
-	if (LevelParams.IsValidIndex(LevelIndex) && LevelParams[LevelIndex].bTrailField)
+	if (Params && Params->bTrailField)
 	{
 		FGlyphFieldParams Field;
 		Field.Shape = EGlyphFieldShape::Segment;
@@ -192,8 +176,8 @@ void UC_Glyph_FireScar::BaseEventReceived_Implementation(EBaseEventType EventTyp
 	//变位：命中目标附加火属性持续伤害（层数按变位刻印自身等级 1/2/4）
 	if (EventType != EBaseEventType::OnHit || !IsValid(Context.HitActor)) return;
 
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	const int32 Stacks = VariantFireDOTStacks.IsValidIndex(LevelIndex) ? VariantFireDOTStacks[LevelIndex] : 0;
+	const FFireScarLevelParams* Params = GetLevelParams(LevelParams);
+	const int32 Stacks = Params ? Params->VariantFireDOTStacks : 0;
 	if (Stacks <= 0) return;
 
 	ApplyStackedEffect(Context.HitActor, FireDOTEffect, Stacks, FireDOTDuration, FireDOTDamagePerStack);

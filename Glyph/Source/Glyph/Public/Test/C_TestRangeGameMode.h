@@ -46,15 +46,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Extra")
 	float ExtraDummyHealth = 100.f;
 
-	//生成布点：玩家前方圆心距离 / 环形半径 / 每多一圈的半径增量（6 只一圈）
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Extra")
-	float ExtraDummySpawnAhead = 450.f;
+	//环形布点（生成靶子 / 测试小怪共用）：玩家前方圆心距离 / 环形半径 / 每多一圈的半径增量（6 只一圈）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Spawn")
+	float TestSpawnAhead = 450.f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Extra")
-	float ExtraDummyRingRadius = 150.f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Spawn")
+	float TestRingRadius = 150.f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Extra")
-	float ExtraDummyRingSpacing = 120.f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Spawn")
+	float TestRingSpacing = 120.f;
 
 	//生成靶子的颜色（黄橙，与中心靶子区分）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Extra")
@@ -77,23 +77,7 @@ public:
 	//由靶子死亡时调用：中心靶子记录位置/朝向并延迟重新生成；一次性靶子只计数不重生
 	void NotifyDummyKilled(AC_TargetDummy* Dummy);
 
-	UFUNCTION(BlueprintPure, Category = "C|TestRange")
-	AC_TargetDummy* GetCurrentDummy() const;
-
-	UFUNCTION(BlueprintPure, Category = "C|TestRange")
-	int32 GetKillCount() const { return KillCount; }
-
 	//---- 敌人开发：生成指定类型小怪（Melee/Ranged/Charger/Bomber；不提供 Boss）----
-
-	//生成布点：玩家前方圆心距离 / 环形半径 / 每多一圈的半径增量（6 只一圈，与生成靶子一致）
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Mob")
-	float TestMobSpawnAhead = 450.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Mob")
-	float TestMobRingRadius = 150.f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|TestRange|Mob")
-	float TestMobRingSpacing = 120.f;
 
 	//在玩家前方环形布点生成一只指定类型的小怪（C++ 小怪子类，几何体外观 + 状态机）
 	UFUNCTION(BlueprintCallable, Category = "C|TestRange")
@@ -109,6 +93,9 @@ public:
 private:
 	ATargetPoint* FindDummySpawnPoint() const;
 
+	//环形布点：以玩家前方 TestSpawnAhead 为圆心，第 Index 只按 6 只一圈排布并射线落地
+	bool ComputeRingSpawnTransform(int32 Index, FTransform& OutTransform) const;
+
 	//把请求坐标落到地面并抬高到胶囊半高（胶囊底贴地）
 	FVector ResolveDummySpawnLocation(const FVector& RequestedLocation) const;
 
@@ -117,8 +104,6 @@ private:
 	AC_TargetDummy* SpawnDummyAt(const FTransform& Transform);
 
 	void RespawnDummy();
-
-	TWeakObjectPtr<AC_TargetDummy> CurrentDummy;
 
 	//由 SpawnExtraDummy 生成的靶子（弱引用；死亡/清除后自然失效）
 	TArray<TWeakObjectPtr<AC_TargetDummy>> ExtraDummies;

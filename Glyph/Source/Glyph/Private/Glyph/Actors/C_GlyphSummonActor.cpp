@@ -379,15 +379,7 @@ void AC_GlyphSummonActor::ApplyFallbackDamage(AActor* Target)
 	if (!SpecHandle.IsValid() || !SpecHandle.Data.IsValid()) return;
 
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(SpecHandle, CTags::Datas::Damage, FMath::Max(0.f, Params.Damage));
-	FGameplayTag ElementTag;
-	switch (Params.Attribute)
-	{
-	case EGlyphAttribute::Fire:  ElementTag = CTags::Datas::Elements::Fire; break;
-	case EGlyphAttribute::Water: ElementTag = CTags::Datas::Elements::Water; break;
-	case EGlyphAttribute::Wind:  ElementTag = CTags::Datas::Elements::Wind; break;
-	case EGlyphAttribute::Soil:  ElementTag = CTags::Datas::Elements::Soil; break;
-	default: break;
-	}
+	const FGameplayTag ElementTag = UC_GlyphBase::ElementToAttributeTag(Params.Attribute);
 	if (ElementTag.IsValid()) SpecHandle.Data->AddDynamicAssetTag(ElementTag);
 	ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
 }

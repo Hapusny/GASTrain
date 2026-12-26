@@ -21,9 +21,6 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 	auto MakeArrow = [this](float Damage)
 	{
 		FGlyphConfigurationContext Ctx;
-		Ctx.Damage = Damage;
-		Ctx.DamageAttribute = EGlyphAttribute::Soil;
-		Ctx.CollisionSize = FVector(200.f, 100.f, 100.f);
 		FGlyphSpawnActorContext Spawn;
 		Spawn.Damage = Damage;
 		Spawn.DamageAttribute = EGlyphAttribute::Soil;
@@ -32,10 +29,10 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 		Spawn.Size = FVector(0.6f, 0.6f, 0.6f);
 		Ctx.SpawnActorContext = Spawn;
 
-		//蓄力射箭：蓄满影响箭矢的伤害、速度和射程（部分蓄力线性）
+		//蓄力射箭：蓄满影响箭矢的伤害（SpawnActorDamageRate）、速度和射程（部分蓄力线性）
 		FGlyphChargeContext Charge;
 		Charge.ChargeTime = AttackChargeTime;
-		Charge.DamageRate = ChargeDamageRate;
+		Charge.SpawnActorDamageRate = ChargeDamageRate;
 		Charge.SpawnActorSpeedRate = ChargeSpeedRate;
 		Charge.SpawnActorRangeRate = ChargeRangeRate;
 		Ctx.ChargeContexts.Add(Charge);
@@ -50,14 +47,12 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 		Ctx.EffectTime = 2.f;                                //持续 2s
 		return Ctx;
 	};
-	auto MakeBurrow = [](float Duration, float Distance, float EmergeDamage = 0.f)
+	auto MakeBurrow = [](float Duration, float EmergeDamage = 0.f)
 	{
 		FGlyphConfigurationContext Ctx;
 		Ctx.Cooldown = 6.f;
 		Ctx.Damage = EmergeDamage;                           //L3 破土伤害 10
 		Ctx.DamageAttribute = EGlyphAttribute::Soil;
-		Ctx.CollisionSize = FVector(100.f, 100.f, 100.f);
-		Ctx.MoveFactor = Distance;                           //600 cm/s × 持续
 		Ctx.EffectTime = Duration;
 		return Ctx;
 	};
@@ -70,7 +65,7 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 	//L1：箭 1×10；减速场 3m/2s/20%（cd 8）；遁地 1.2s（cd 6）
 	LevelConfigurations[0].Attack = MakeArrow(10.f);
 	LevelConfigurations[0].Skill = MakeSlowField();
-	LevelConfigurations[0].Move = MakeBurrow(1.2f, 600.f);
+	LevelConfigurations[0].Move = MakeBurrow(1.2f);
 	LevelConfigurations[0].AttackTimeline = FireTimeline;
 	LevelConfigurations[0].SkillTimeline = FieldTimeline;
 	LevelConfigurations[0].MoveTimeline = MakeTimeline(1.2f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.2f, TEXT("Emerge")) });
@@ -78,7 +73,7 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 	//L2：上下错位 2×6；减速场 3m/2s/25%（cd 8）；遁地 1.4s（cd 6）
 	LevelConfigurations[1].Attack = MakeArrow(6.f);
 	LevelConfigurations[1].Skill = MakeSlowField();
-	LevelConfigurations[1].Move = MakeBurrow(1.4f, 720.f);
+	LevelConfigurations[1].Move = MakeBurrow(1.4f);
 	LevelConfigurations[1].AttackTimeline = FireTimeline;
 	LevelConfigurations[1].SkillTimeline = FieldTimeline;
 	LevelConfigurations[1].MoveTimeline = MakeTimeline(1.4f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.4f, TEXT("Emerge")) });
@@ -86,7 +81,7 @@ UC_Glyph_Gravel::UC_Glyph_Gravel()
 	//L3：品字 3×5；禁锢场 3m/2s 禁锢 1s（cd 8）；遁地 1.6s + 破土 10 点/2m（cd 6）
 	LevelConfigurations[2].Attack = MakeArrow(5.f);
 	LevelConfigurations[2].Skill = MakeSlowField();
-	LevelConfigurations[2].Move = MakeBurrow(1.6f, 900.f, 10.f);
+	LevelConfigurations[2].Move = MakeBurrow(1.6f, 10.f);
 	LevelConfigurations[2].AttackTimeline = FireTimeline;
 	LevelConfigurations[2].SkillTimeline = FieldTimeline;
 	LevelConfigurations[2].MoveTimeline = MakeTimeline(1.6f, { MakeTimelineEvent(0.f, TEXT("Burrow")), MakeTimelineEvent(1.6f, TEXT("Emerge")) });
@@ -129,19 +124,15 @@ void UC_Glyph_Gravel::HandleTimelineEvent(const FGlyphTimelineEvent& Event)
 
 void UC_Glyph_Gravel::DoFire()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FGravelLevelParams& Params = LevelParams[LevelIndex];
-	const FGlyphSpawnActorContext& SpawnConfig = RunningConfiguration.SpawnActorContext;
+	const FGravelLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	const FVector Forward = GetOwnerForward();
-	const FVector BaseOrigin = GetOwnerLocation()
-		+ Forward * (RunningConfiguration.HitBoxForwardOffset + 50.f)
-		+ FVector(0.f, 0.f, RunningConfiguration.HitBoxElevationOffset);
+	const FVector BaseOrigin = GetProjectileOrigin();
 
 	//箭矢偏移：L1 单支；L2 上下错位 2 支；L3 品字 3 支
 	TArray<FVector> Offsets;
-	switch (FMath::Clamp(Params.ArrowCount, 1, 3))
+	switch (FMath::Clamp(Params->ArrowCount, 1, 3))
 	{
 	case 2:
 		Offsets.Add(FVector(0.f, 0.f, VerticalSpread));
@@ -160,26 +151,15 @@ void UC_Glyph_Gravel::DoFire()
 	for (const FVector& Offset : Offsets)
 	{
 		FGlyphProjectileParams Projectile;
-		Projectile.Motion = EGlyphProjectileMotion::Linear;
-		Projectile.Origin = BaseOrigin + Offset;
-		Projectile.Direction = Forward;
-		Projectile.Speed = SpawnConfig.FireSpeed;
-		Projectile.Range = SpawnConfig.Range;
-		Projectile.Size = SpawnConfig.Size;
-		Projectile.Damage = SpawnConfig.Damage;
-		Projectile.Attribute = SpawnConfig.DamageAttribute != EGlyphAttribute::None ? SpawnConfig.DamageAttribute : RunningConfiguration.DamageAttribute;
-		Projectile.DamageEffect = DefaultDamageEffect;
-		Projectile.PenetrateCount = 0;
-		Projectile.bIgnoreObstacle = RunningConfiguration.bIgnoreObstacle;
+		FillProjectileParams(Projectile, BaseOrigin + Offset, Forward);
 		SpawnProjectile(Projectile);
 	}
 }
 
 void UC_Glyph_Gravel::DoField()
 {
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FGravelLevelParams& Params = LevelParams[LevelIndex];
+	const FGravelLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	//周身球形场：半径 = CollisionSize.X（3m）；持续 = EffectTime（2s）
 	FGlyphFieldParams Field;
@@ -188,10 +168,10 @@ void UC_Glyph_Gravel::DoField()
 	Field.Radius = FMath::Max(50.f, RunningConfiguration.CollisionSize.X);
 	Field.Duration = RunningConfiguration.EffectTime > 0.f ? RunningConfiguration.EffectTime : 2.f;
 	Field.TickInterval = FieldTickInterval;
-	Field.Attribute = GlyphAttribute;
+	Field.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 	Field.DamageEffect = DefaultDamageEffect;
-	Field.SlowPercent = Params.SlowPercent;
-	Field.RootDuration = Params.RootDuration;
+	Field.SlowPercent = Params->SlowPercent;
+	Field.RootDuration = Params->RootDuration;
 	SpawnField(Field);
 }
 
@@ -218,8 +198,8 @@ void UC_Glyph_Gravel::DoEmerge()
 	if (bEmerged) return;
 	bEmerged = true;
 
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex) || !LevelParams[LevelIndex].bEmergeDamage) return;
+	const FGravelLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params || !Params->bEmergeDamage) return;
 
 	//L3 破土：以自身为中心 2m 范围、Config.Damage（10 点）
 	ApplyAreaDamage(GetOwnerLocation(), EmergeRadius, RunningConfiguration.Damage, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
@@ -230,9 +210,8 @@ void UC_Glyph_Gravel::BaseEventReceived_Implementation(EBaseEventType EventType,
 	//变位：在命中位置生成减速 / 流沙场（半径 2m、2s；按变位等级取数值）
 	if (EventType != EBaseEventType::OnHit) return;
 
-	const int32 LevelIndex = FMath::Clamp(CurrentLevel, 1, 3) - 1;
-	if (!LevelParams.IsValidIndex(LevelIndex)) return;
-	const FGravelLevelParams& Params = LevelParams[LevelIndex];
+	const FGravelLevelParams* Params = GetLevelParams(LevelParams);
+	if (!Params) return;
 
 	FVector Location = EventContext.EventLocation;
 	if (Location.IsNearlyZero() && IsValid(EventContext.HitActor))
@@ -247,9 +226,9 @@ void UC_Glyph_Gravel::BaseEventReceived_Implementation(EBaseEventType EventType,
 	Field.Radius = VariantFieldRadius;
 	Field.Duration = VariantFieldDuration;
 	Field.TickInterval = FieldTickInterval;
-	Field.Attribute = GlyphAttribute;
+	Field.Attribute = RunningConfiguration.DamageAttribute != EGlyphAttribute::None ? RunningConfiguration.DamageAttribute : GlyphAttribute;
 	Field.DamageEffect = DefaultDamageEffect;
-	Field.SlowPercent = Params.SlowPercent;
-	Field.RootDuration = Params.RootDuration;
+	Field.SlowPercent = Params->SlowPercent;
+	Field.RootDuration = Params->RootDuration;
 	SpawnField(Field);
 }

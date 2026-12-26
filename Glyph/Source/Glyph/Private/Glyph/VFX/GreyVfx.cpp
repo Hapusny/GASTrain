@@ -70,6 +70,18 @@ namespace GreyVfx
 		}
 	}
 
+	namespace
+	{
+		//统一生成：开关检查 + SpawnActor + Setup（各 Spawn* 只填参数与变换）
+		AC_GreyFxActor* SpawnFxWithStyle(UWorld* World, EGreyFxStyle Style, const FGreyFxParams& Params, const FTransform& Transform)
+		{
+			if (!IsEnabled() || !IsValid(World)) return nullptr;
+			AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), Transform);
+			if (IsValid(Fx)) Fx->Setup(Style, Params);
+			return Fx;
+		}
+	}
+
 	FLinearColor GetGlyphColor(const UC_GlyphBase* Glyph)
 	{
 		if (!IsValid(Glyph)) return FLinearColor::White;
@@ -147,9 +159,7 @@ namespace GreyVfx
 		Params.Duration = Duration;
 		//材质扇面从 +X 起逆时针占 [0, AngleFraction]：整体偏 -Angle/2 让扇形居中于正前方
 		const FRotator Rotation(0.f, Yaw - AngleDeg * 0.5f, 0.f);
-		AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), FTransform(Rotation, Center));
-		if (IsValid(Fx)) Fx->Setup(EGreyFxStyle::Arc, Params);
-		return Fx;
+		return SpawnFxWithStyle(World, EGreyFxStyle::Arc, Params, FTransform(Rotation, Center));
 	}
 
 	AC_GreyFxActor* SpawnArc(AActor* Caster, const FLinearColor& Color, float Radius, float AngleDeg, float Opacity, float Duration)
@@ -175,9 +185,7 @@ namespace GreyVfx
 		Params.Width = Width;
 		Params.Opacity = Opacity;
 		Params.Duration = Duration;
-		AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), FTransform(Dir.Rotation(), GetGroundPoint(Caster)));
-		if (IsValid(Fx)) Fx->Setup(EGreyFxStyle::Line, Params);
-		return Fx;
+		return SpawnFxWithStyle(World, EGreyFxStyle::Line, Params, FTransform(Dir.Rotation(), GetGroundPoint(Caster)));
 	}
 
 	AC_GreyFxActor* SpawnBeamAt(UWorld* World, const FVector& From, const FVector& To, const FLinearColor& Color, float Width, float Opacity, float Duration)
@@ -193,9 +201,7 @@ namespace GreyVfx
 		Params.Width = Width;
 		Params.Opacity = Opacity;
 		Params.Duration = Duration;
-		AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), FTransform(Delta.Rotation(), From));
-		if (IsValid(Fx)) Fx->Setup(EGreyFxStyle::Line, Params);
-		return Fx;
+		return SpawnFxWithStyle(World, EGreyFxStyle::Line, Params, FTransform(Delta.Rotation(), From));
 	}
 
 	AC_GreyFxActor* SpawnBurst(UWorld* World, const FVector& Center, const FLinearColor& Color, float Radius, float Opacity, float Duration)
@@ -206,9 +212,7 @@ namespace GreyVfx
 		Params.Radius = Radius;
 		Params.Opacity = Opacity;
 		Params.Duration = Duration;
-		AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), FTransform(FRotator::ZeroRotator, Center));
-		if (IsValid(Fx)) Fx->Setup(EGreyFxStyle::Burst, Params);
-		return Fx;
+		return SpawnFxWithStyle(World, EGreyFxStyle::Burst, Params, FTransform(FRotator::ZeroRotator, Center));
 	}
 
 	AC_GreyFxActor* SpawnShieldFan(AActor* FollowActor, const FLinearColor& Color, float Radius, float AngleDeg, float ForwardOffset, float Opacity, float Duration)
@@ -257,9 +261,7 @@ namespace GreyVfx
 		Params.Radius = Radius;
 		Params.Opacity = 0.55f;
 		Params.Duration = Duration;
-		AC_GreyFxActor* Fx = World->SpawnActor<AC_GreyFxActor>(AC_GreyFxActor::StaticClass(), FTransform(FRotator::ZeroRotator, Center));
-		if (IsValid(Fx)) Fx->Setup(EGreyFxStyle::ChargeRing, Params);
-		return Fx;
+		return SpawnFxWithStyle(World, EGreyFxStyle::ChargeRing, Params, FTransform(FRotator::ZeroRotator, Center));
 	}
 
 	AC_GreyFxActor* SpawnHalo(AActor* FollowActor, const FLinearColor& Color, float Radius, float Width, float Opacity)
