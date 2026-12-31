@@ -26,6 +26,7 @@ enum class EGlyphStatusType : uint8
 	Blinded,
 	Taunted,
 	Invisible,
+	Underground,
 	DamageImmune,
 	DebuffImmune,
 	Guard
@@ -126,6 +127,10 @@ public:
 	AActor* GetTaunter() const;
 	int32 GetInvisibleSourceLevel() const;
 	FVector GetBlindDirection() const;
+
+	//状态对 AI：是否对敌人不可见（隐身 / 遁地）
+	UFUNCTION(BlueprintPure, Category = "C|Status")
+	bool IsHiddenFromEnemies() const;
 
 	//伤害乘区 / 免伤（含旧 8 枚 BP Block / DamageReduction 标签兼容）
 	UFUNCTION(BlueprintPure, Category = "C|Status")

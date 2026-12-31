@@ -38,12 +38,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "C|Enemy|Attribute")
 	void SetElementalResistance(EGlyphAttribute Element, float Value);
 
-	//敌人开发：默认伤害 GE（GE_Damage）；ApplyDamageToPlayer 的默认效果（小怪沿用自身 AttackDamageEffect 覆盖）
+	//敌人开发：默认伤害 GE（GE_Damage）；ApplyDamageToTarget 的默认效果（小怪沿用自身 AttackDamageEffect 覆盖）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "C|Enemy|Attack")
 	TSubclassOf<UGameplayEffect> DefaultAttackDamageEffect;
 
-	//敌人开发：对玩家结算一次伤害（GE_Damage：AssignTagSetByCaller Damage + 可选元素标签）；小怪 / Boss 基础攻击共用
-	void ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage, EGlyphAttribute Attribute = EGlyphAttribute::None, TSubclassOf<UGameplayEffect> EffectOverride = nullptr);
+	//敌人开发：对目标结算一次伤害（GE_Damage：AssignTagSetByCaller Damage + 可选元素标签）；小怪 / Boss 基础攻击共用（目标可为玩家或玩家侧召唤物 / 嘲讽泥偶）
+	void ApplyDamageToTarget(AC_BaseCharacter* Target, float Damage, EGlyphAttribute Attribute = EGlyphAttribute::None, TSubclassOf<UGameplayEffect> EffectOverride = nullptr);
+
+	//状态响应：当前可感知的攻击目标——被嘲讽时取嘲讽者（有效且敌对）；否则取玩家（隐身 / 地下时看不见）；无目标返回 nullptr
+	AC_BaseCharacter* FindAttackTarget() const;
 
 	//敌人通用：对任意角色结算一次 GE 伤害（伤害 GE + SetByCaller Damage + 元素标签）
 	static void ApplyDamageEffectTo(AActor* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> Effect, UObject* SourceObject);

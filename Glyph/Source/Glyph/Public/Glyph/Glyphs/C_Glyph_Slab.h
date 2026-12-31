@@ -37,6 +37,10 @@ struct FSlabLevelParams
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
 	float VariantRangeBonus = 100.f;
+
+	//变位（执行期配置修正）：动作速度（本位时间轴播放速率 0.90 / 0.88 / 0.85）
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Glyph|Slab")
+	float VariantActionSpeedRate = 0.90f;
 };
 
 /**

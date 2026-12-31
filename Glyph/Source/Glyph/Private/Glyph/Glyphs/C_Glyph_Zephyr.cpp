@@ -16,9 +16,9 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 
 	//分级结构参数
 	LevelParams.SetNum(3);
-	LevelParams[0].DartCount = 1; LevelParams[0].bHoming = false; LevelParams[0].PullSpeed = 300.f; LevelParams[0].bExplodeOnEnd = false; LevelParams[0].FieldCenterDistance = 400.f; LevelParams[0].VariantMoveSpeedRate = 1.10f;
-	LevelParams[1].DartCount = 1; LevelParams[1].bHoming = false; LevelParams[1].PullSpeed = 500.f; LevelParams[1].bExplodeOnEnd = false; LevelParams[1].FieldCenterDistance = 450.f; LevelParams[1].VariantMoveSpeedRate = 1.12f;
-	LevelParams[2].DartCount = 3; LevelParams[2].bHoming = true;  LevelParams[2].PullSpeed = 500.f; LevelParams[2].bExplodeOnEnd = true;  LevelParams[2].FieldCenterDistance = 500.f; LevelParams[2].VariantMoveSpeedRate = 1.15f;
+	LevelParams[0].DartCount = 1; LevelParams[0].bHoming = false; LevelParams[0].PullSpeed = 300.f; LevelParams[0].bExplodeOnEnd = false; LevelParams[0].FieldCenterDistance = 400.f; LevelParams[0].VariantMoveSpeedRate = 1.10f; LevelParams[0].VariantActionSpeedRate = 1.10f;
+	LevelParams[1].DartCount = 1; LevelParams[1].bHoming = false; LevelParams[1].PullSpeed = 500.f; LevelParams[1].bExplodeOnEnd = false; LevelParams[1].FieldCenterDistance = 450.f; LevelParams[1].VariantMoveSpeedRate = 1.12f; LevelParams[1].VariantActionSpeedRate = 1.12f;
+	LevelParams[2].DartCount = 3; LevelParams[2].bHoming = true;  LevelParams[2].PullSpeed = 500.f; LevelParams[2].bExplodeOnEnd = true;  LevelParams[2].FieldCenterDistance = 500.f; LevelParams[2].VariantMoveSpeedRate = 1.15f; LevelParams[2].VariantActionSpeedRate = 1.15f;
 
 	auto MakeAttack = [](float Damage)
 	{
@@ -103,6 +103,17 @@ UC_Glyph_Zephyr::UC_Glyph_Zephyr()
 
 	//敌人开发：AI 行为标签（GDD 七标签：普攻 / 技能 / 位移）
 	ApplyAITags({ FName(TEXT("Tags.AI.Ranged")) }, { FName(TEXT("Tags.AI.AOE")) }, { FName(TEXT("Tags.AI.Dash")) });
+}
+
+FGlyphConfigurationContext UC_Glyph_Zephyr::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
+{
+	//变位：动作速度 +10/12/15% → 本位时间轴播放速率变快（移速加成见 ApplySlotEffect 槽位效果）
+	const FZephyrLevelParams* Params = GetLevelParams(LevelParams);
+	if (Params)
+	{
+		Context.TimelineRate *= Params->VariantActionSpeedRate;
+	}
+	return Context;
 }
 
 void UC_Glyph_Zephyr::ApplySlotEffect(EGlyphType SlotType, AC_BaseCharacter* OwnerCharacter)

@@ -79,21 +79,31 @@ void AC_SmallMobProjectile::InitProjectile(float InDamage, EGlyphAttribute InAtt
 void AC_SmallMobProjectile::HandleOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 	UPrimitiveComponent* OtherComponent, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	//只伤害玩家，避免小怪之间误伤
-	AC_PlayerCharacter* Player = Cast<AC_PlayerCharacter>(OtherActor);
-	if (!IsValid(Player))return;
+	//只伤害与射手敌对的角色（玩家 / 玩家侧召唤物 / 嘲讽泥偶），避免小怪之间误伤
+	AC_BaseCharacter* HitCharacter = Cast<AC_BaseCharacter>(OtherActor);
+	if (!IsValid(HitCharacter))return;
+	const AC_BaseCharacter* Shooter = Cast<AC_BaseCharacter>(SourceActor.Get());
+	if (IsValid(Shooter))
+	{
+		if (!Shooter->IsHostileTo(HitCharacter)) return;
+	}
+	else if (!Cast<AC_PlayerCharacter>(HitCharacter))
+	{
+		//射手已失效：退回只打玩家
+		return;
+	}
 
 	if (IsValid(DamageEffect))
 	{
-		AC_EnemyBase::ApplyDamageEffectTo(Player, Damage, Attribute, DamageEffect,
+		AC_EnemyBase::ApplyDamageEffectTo(HitCharacter, Damage, Attribute, DamageEffect,
 			SourceActor.IsValid() ? static_cast<UObject*>(SourceActor.Get()) : static_cast<UObject*>(this));
 	}
 	else
 	{
-		UE_LOG(LogGlyph, Warning, TEXT("%s hit player but DamageEffect is not configured"), *GetNameSafe(this));
+		UE_LOG(LogGlyph, Warning, TEXT("%s hit %s but DamageEffect is not configured"), *GetNameSafe(this), *GetNameSafe(HitCharacter));
 	}
 
-	UE_LOG(LogGlyph, Verbose, TEXT("%s projectile hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(Player), Damage);
+	UE_LOG(LogGlyph, Verbose, TEXT("%s projectile hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(HitCharacter), Damage);
 	Destroy();
 }
 

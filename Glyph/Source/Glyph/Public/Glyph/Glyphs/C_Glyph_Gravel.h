@@ -47,6 +47,7 @@ public:
 	virtual void ActivateGlyph() override;
 	virtual void HandleTimelineEvent(const FGlyphTimelineEvent& Event) override;
 	virtual void BaseEventReceived_Implementation(EBaseEventType EventType, const FGlyphEventContext& EventContext) override;
+	virtual void OnExecutionEnded() override;
 
 	//L2 上下错位 / L3 品字的偏移（cm）
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "C|Glyph|Gravel")

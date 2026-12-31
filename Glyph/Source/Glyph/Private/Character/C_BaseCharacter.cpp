@@ -212,6 +212,11 @@ FVector AC_BaseCharacter::GetBlindDirection() const
 	return Entry ? Entry->Direction : GetActorForwardVector();
 }
 
+bool AC_BaseCharacter::IsHiddenFromEnemies() const
+{
+	return HasStatus(EGlyphStatusType::Invisible) || HasStatus(EGlyphStatusType::Underground);
+}
+
 bool AC_BaseCharacter::IsDamageImmune() const
 {
 	return HasStatus(EGlyphStatusType::DamageImmune);

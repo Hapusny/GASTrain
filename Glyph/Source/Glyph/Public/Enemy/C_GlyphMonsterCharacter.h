@@ -244,7 +244,7 @@ private:
 
 	void StartGlyphAction(UWorld* World, EGlyphType SlotType, double Now);
 	void StartPendingAction(EBossAction Action, double EndTime);
-	void TickPendingAction(UWorld* World, AC_PlayerCharacter* Target, const FVector& Direction, float Distance, double Now);
+	void TickPendingAction(UWorld* World, AC_BaseCharacter* Target, const FVector& Direction, float Distance, double Now);
 	int32 ChooseAvoidSign(UWorld* World, const FVector& Tangent, const AActor* Target) const;
 	void ResetProgressWindow();
 

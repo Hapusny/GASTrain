@@ -212,6 +212,10 @@ struct FGlyphConfigurationContext
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
 	float IgnoreResistanceChance = 0.f;
 
+	//动作速度：时间轴播放速率（1 = 正常；>1 加速 / <1 减速；变位 PreProcessContext 修改）
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
+	float TimelineRate = 1.f;
+
 	//---- 生成物 / 蓄力 ----
 	//生成物上下文
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glyph|Config")
@@ -748,6 +752,7 @@ private:
 	TArray<FGlyphTimelineOccurrence> TimelineOccurrences;
 	int32 TimelineNextIndex = 0;
 	float TimelineStartTime = 0.f;
+	float ActiveTimelineRate = 1.f;
 	float ActiveTimelineDuration = 0.f;
 	bool bTimelineEndsOnDuration = false;
 	uint32 TimelineGeneration = 0;

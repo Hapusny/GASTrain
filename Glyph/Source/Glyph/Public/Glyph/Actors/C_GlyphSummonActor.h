@@ -51,7 +51,7 @@ struct FGlyphSummonParams
 /**
  * 12 枚：召唤物（陶俑）——继承 AC_BaseCharacter，自带 ASC / AttributeSet（可受击、有生命）：
  * Charge（冲撞）/ Turret（投石）/ Taunt（嘲讽）；被毁爆炸、首次撞击分裂。
- * 阵营继承施法者（TeamId），因此不被己方技能误伤；敌人不主动将其作为目标直到 AI 阶段（§3.7）。
+ * 阵营继承施法者（TeamId），因此不被己方技能误伤；被嘲讽（Taunted）的敌人以嘲讽泥偶为目标（AC_EnemyBase::FindAttackTarget）。
  */
 UCLASS()
 class GLYPH_API AC_GlyphSummonActor : public AC_BaseCharacter

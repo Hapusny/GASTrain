@@ -6,7 +6,6 @@
 #include "Enemy/C_EnemyBase.h"
 #include "C_SmallMobCharacter.generated.h"
 
-class AC_PlayerCharacter;
 class AC_SmallMobProjectile;
 class UGameplayEffect;
 class UMaterialInstanceDynamic;
@@ -168,10 +167,10 @@ private:
 	};
 
 	void EnterState(EMobState NewState, float Duration = 0.f);
-	void TickChase(float DeltaSeconds, AC_PlayerCharacter* Target, float Distance, const FVector& Direction);
-	void TickWindup(float DeltaSeconds, AC_PlayerCharacter* Target, float Distance, const FVector& Direction);
-	void TickPounce(float DeltaSeconds, AC_PlayerCharacter* Target);
-	void TickCharge(float DeltaSeconds, AC_PlayerCharacter* Target);
+	void TickChase(float DeltaSeconds, AC_BaseCharacter* Target, float Distance, const FVector& Direction);
+	void TickWindup(float DeltaSeconds, AC_BaseCharacter* Target, float Distance, const FVector& Direction);
+	void TickPounce(float DeltaSeconds, AC_BaseCharacter* Target);
+	void TickCharge(float DeltaSeconds, AC_BaseCharacter* Target);
 	void TickFuse(float DeltaSeconds);
 	void EnterFuse();
 	void Explode();
@@ -181,11 +180,9 @@ private:
 
 	void FaceDirection(const FVector& Direction, float DeltaSeconds);
 
-	AC_PlayerCharacter* FindPlayer();
+	void ApplyDamageToPlayer(AC_BaseCharacter* Target, float Damage);
 
-	void ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage);
-
-	void FireProjectile(AC_PlayerCharacter* Target);
+	void FireProjectile(AC_BaseCharacter* Target);
 
 	//GE_Init 只在 MaxHealth 未初始化时应用一次
 	void ApplyInitialAttributes();
@@ -196,8 +193,6 @@ private:
 	void ConfigureAttackOrb(float Radius);
 	UMaterialInstanceDynamic* ConfigureMeshPart(UStaticMeshComponent* MeshComp, const TCHAR* MeshPath, const FVector& Location,
 		const FRotator& Rotation, const FVector& Scale, const FLinearColor& Color, float EmissiveBoost);
-
-	TWeakObjectPtr<AC_PlayerCharacter> TargetPlayer;
 
 	//状态机
 	EMobState State = EMobState::Chase;

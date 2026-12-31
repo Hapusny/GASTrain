@@ -18,11 +18,11 @@ UC_Glyph_Slab::UC_Glyph_Slab()
 	//分级结构参数
 	LevelParams.SetNum(3);
 	LevelParams[0].GuardPercent = 0.25f; LevelParams[0].bCounterShield = false; LevelParams[0].bBlockShield = false;
-	LevelParams[0].VariantMoveSpeedRate = 0.90f; LevelParams[0].VariantDamageReduction = 0.f;  LevelParams[0].VariantDamageBonus = 0.10f; LevelParams[0].VariantRangeBonus = 100.f;
+	LevelParams[0].VariantMoveSpeedRate = 0.90f; LevelParams[0].VariantDamageReduction = 0.f;  LevelParams[0].VariantDamageBonus = 0.10f; LevelParams[0].VariantRangeBonus = 100.f; LevelParams[0].VariantActionSpeedRate = 0.90f;
 	LevelParams[1].GuardPercent = 0.30f; LevelParams[1].bCounterShield = false; LevelParams[1].bBlockShield = false;
-	LevelParams[1].VariantMoveSpeedRate = 0.88f; LevelParams[1].VariantDamageReduction = 0.f;  LevelParams[1].VariantDamageBonus = 0.12f; LevelParams[1].VariantRangeBonus = 150.f;
+	LevelParams[1].VariantMoveSpeedRate = 0.88f; LevelParams[1].VariantDamageReduction = 0.f;  LevelParams[1].VariantDamageBonus = 0.12f; LevelParams[1].VariantRangeBonus = 150.f; LevelParams[1].VariantActionSpeedRate = 0.88f;
 	LevelParams[2].GuardPercent = 0.35f; LevelParams[2].bCounterShield = true;  LevelParams[2].bBlockShield = true;
-	LevelParams[2].VariantMoveSpeedRate = 0.85f; LevelParams[2].VariantDamageReduction = 0.15f; LevelParams[2].VariantDamageBonus = 0.15f; LevelParams[2].VariantRangeBonus = 200.f;
+	LevelParams[2].VariantMoveSpeedRate = 0.85f; LevelParams[2].VariantDamageReduction = 0.15f; LevelParams[2].VariantDamageBonus = 0.15f; LevelParams[2].VariantRangeBonus = 200.f; LevelParams[2].VariantActionSpeedRate = 0.85f;
 
 	auto MakeAttack = [](float Damage)
 	{
@@ -118,6 +118,7 @@ void UC_Glyph_Slab::ActivateGlyph()
 FGlyphConfigurationContext UC_Glyph_Slab::PreProcessContext_Implementation(EGlyphType BaseGlyphType, FGlyphConfigurationContext Context)
 {
 	//变位：执行期配置修正——伤害 +10/12/15%、范围 +1/1.5/2m（生成物同步：速度 / 体积 ×(1+Rate)、射程 +RangeBonus）
+	//动作速度 −10/12/15%：本位时间轴播放速率变慢
 	//移速降低与 L3 额外减伤属于常驻槽位效果，见 ApplySlotEffect（不随执行结束移除）
 	const FSlabLevelParams* Params = GetLevelParams(LevelParams);
 	if (!Params) return Context;
@@ -128,6 +129,7 @@ FGlyphConfigurationContext UC_Glyph_Slab::PreProcessContext_Implementation(EGlyp
 	Context.SpawnActorContext.FireSpeed *= (1.f + Rate);
 	Context.SpawnActorContext.Size *= (1.f + Rate);
 	Context.SpawnActorContext.Range += Params->VariantRangeBonus;
+	Context.TimelineRate *= Params->VariantActionSpeedRate;
 	return Context;
 }
 

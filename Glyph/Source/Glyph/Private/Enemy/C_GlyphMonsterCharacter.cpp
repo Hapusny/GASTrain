@@ -25,9 +25,7 @@
 #include "Glyph/VFX/C_GreyFxActor.h"
 #include "Glyph/VFX/GreyVfx.h"
 #include "GlyphLog.h"
-#include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "Player/C_PlayerCharacter.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -240,8 +238,29 @@ void AC_GlyphMonsterCharacter::TickCppAI(float DeltaSeconds)
 	if (!IsValid(World)) return;
 
 	const double Now = World->GetTimeSeconds();
-	AC_PlayerCharacter* Target = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
-	if (!IsValid(Target)) return;
+
+	//失明（失去视野）：不决策不攻击，朝盲行方向直线前进；蓄势 / 前摇放弃
+	if (HasStatus(EGlyphStatusType::Blinded))
+	{
+		PendingAction = EBossAction::None;
+		PendingSlot = EGlyphType::None;
+		ResetProgressWindow();
+		const FVector BlindDirection = GetBlindDirection();
+		AddMovementInput(BlindDirection, 1.f);
+		FaceDirection(BlindDirection, DeltaSeconds);
+		return;
+	}
+
+	//状态响应：被嘲讽 → 嘲讽者；玩家隐身 / 遁地 → 空
+	AC_BaseCharacter* Target = FindAttackTarget();
+	if (!IsValid(Target))
+	{
+		//看不见玩家：放弃蓄势，站定待机
+		PendingAction = EBossAction::None;
+		PendingSlot = EGlyphType::None;
+		ResetProgressWindow();
+		return;
+	}
 
 	FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
 	ToTarget.Z = 0.f;
@@ -511,7 +530,7 @@ void AC_GlyphMonsterCharacter::StartPendingAction(EBossAction Action, double End
 	PendingActionEndTime = EndTime;
 }
 
-void AC_GlyphMonsterCharacter::TickPendingAction(UWorld* World, AC_PlayerCharacter* Target, const FVector& Direction, float Distance, double Now)
+void AC_GlyphMonsterCharacter::TickPendingAction(UWorld* World, AC_BaseCharacter* Target, const FVector& Direction, float Distance, double Now)
 {
 	if (Now < PendingActionEndTime) return;   // 蓄势 / 前摇中：站定
 
@@ -542,7 +561,7 @@ void AC_GlyphMonsterCharacter::TickPendingAction(UWorld* World, AC_PlayerCharact
 		const bool bHit = Distance <= SweepRange && FVector::DotProduct(Direction, PendingSweepDirection) >= FMath::Cos(HalfAngleRad);
 		if (bHit && IsValid(Target))
 		{
-			ApplyDamageToPlayer(Target, BasicSweepDamage * SizeDamageScale, EGlyphAttribute::None);
+			ApplyDamageToTarget(Target, BasicSweepDamage * SizeDamageScale, EGlyphAttribute::None);
 			if (GreyVfx::IsEnabled() && IsValid(World))
 			{
 				GreyVfx::SpawnHitSpark(World, Target->GetActorLocation(), WarningColor, 1.f);
@@ -559,7 +578,7 @@ void AC_GlyphMonsterCharacter::TickPendingAction(UWorld* World, AC_PlayerCharact
 		const float SlamRadius = FMath::Max(50.f, BasicSlamRadius * SizeRangeScale);
 		if (Distance <= SlamRadius && IsValid(Target))
 		{
-			ApplyDamageToPlayer(Target, BasicSlamDamage * SizeDamageScale, EGlyphAttribute::None);
+			ApplyDamageToTarget(Target, BasicSlamDamage * SizeDamageScale, EGlyphAttribute::None);
 			if (GreyVfx::IsEnabled() && IsValid(World))
 			{
 				GreyVfx::SpawnHitSpark(World, Target->GetActorLocation(), WarningColor, 1.2f);

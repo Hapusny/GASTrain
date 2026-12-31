@@ -4,6 +4,7 @@
 #include "Glyph/Glyphs/C_Glyph_Gravel.h"
 #include "Glyph/Actors/C_GlyphProjectile.h"
 #include "Glyph/Actors/C_GlyphField.h"
+#include "Character/C_BaseCharacter.h"
 
 UC_Glyph_Gravel::UC_Glyph_Gravel()
 {
@@ -179,6 +180,12 @@ void UC_Glyph_Gravel::DoBurrow()
 {
 	const float Duration = FMath::Max(0.05f, RunningConfiguration.EffectTime);
 
+	//遁地：进入「地下」状态（敌人看不见），持续 = EffectTime；破土 / 提前破土 / 被打断时清除
+	if (AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
+	{
+		OwnerCharacter->AddStatus(EGlyphStatusType::Underground, 0.f, Duration);
+	}
+
 	//不再强制位移：原地遁地（时长 = EffectTime；时间轴末 Emerge 事件结算破土并结束）
 	//再按位移键：提前破土并结束（窗口随执行结束自动关闭）
 	TWeakObjectPtr<UC_Glyph_Gravel> WeakThis(this);
@@ -198,11 +205,26 @@ void UC_Glyph_Gravel::DoEmerge()
 	if (bEmerged) return;
 	bEmerged = true;
 
+	//破土：解除地下状态
+	if (AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
+	{
+		OwnerCharacter->ClearStatus(EGlyphStatusType::Underground);
+	}
+
 	const FGravelLevelParams* Params = GetLevelParams(LevelParams);
 	if (!Params || !Params->bEmergeDamage) return;
 
 	//L3 破土：以自身为中心 2m 范围、Config.Damage（10 点）
 	ApplyAreaDamage(GetOwnerLocation(), EmergeRadius, RunningConfiguration.Damage, RunningConfiguration.DamageAttribute, DefaultDamageEffect);
+}
+
+void UC_Glyph_Gravel::OnExecutionEnded()
+{
+	//兜底：执行被打断时解除地下状态（破土 / 提前破土路径已在 DoEmerge 清除）
+	if (AC_BaseCharacter* OwnerCharacter = GetOwnerCharacter())
+	{
+		OwnerCharacter->ClearStatus(EGlyphStatusType::Underground);
+	}
 }
 
 void UC_Glyph_Gravel::BaseEventReceived_Implementation(EBaseEventType EventType, const FGlyphEventContext& EventContext)

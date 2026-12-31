@@ -214,6 +214,8 @@ void ClampConfigurationContext(FGlyphConfigurationContext& Context)
 
     //12 枚：新增字段钳制（§3.3）
     Context.IgnoreResistanceChance = FMath::Clamp(Context.IgnoreResistanceChance, 0.f, 1.f);
+    //动作速度（时间轴播放速率）钳制：避免 0 / 负值导致时间轴停摆或倒放
+    Context.TimelineRate = FMath::Clamp(Context.TimelineRate, 0.25f, 4.f);
     ClampNonNegative(Context.SpawnActorContext.Range, TEXT("SpawnActorContext.Range"));
     ClampNonNegative(Context.SpawnActorContext.KnockbackDistance, TEXT("SpawnActorContext.KnockbackDistance"));
     for (FGlyphChargeContext& ChargeContext : Context.ChargeContexts)
@@ -900,6 +902,8 @@ void UC_GlyphBase::StartTimeline(const FGlyphTimeline& Timeline)
     ActiveTimelineDuration = Timeline.Duration;
     bTimelineEndsOnDuration = Timeline.Duration > 0.f;
     TimelineStartTime = static_cast<float>(World->GetTimeSeconds());
+    //动作速度：时间轴播放速率（变位 PreProcessContext 写入 RunningConfiguration.TimelineRate）
+    ActiveTimelineRate = FMath::Clamp(RunningConfiguration.TimelineRate, 0.25f, 4.f);
 
     //灰盒美术（§8.1 D8）：时间轴开始统一通知（Halo 等常驻表现）；时间轴内名为 Begin 的事件不再重复通知
     OnTimelineNotify(FName(TEXT("Begin")));
@@ -939,6 +943,7 @@ void UC_GlyphBase::StopTimeline()
     TimelineOccurrences.Reset();
     TimelineNextIndex = 0;
     ActiveTimelineDuration = 0.f;
+    ActiveTimelineRate = 1.f;
     bTimelineEndsOnDuration = false;
     if (UWorld* World = GetWorld())
     {
@@ -965,7 +970,7 @@ void UC_GlyphBase::ScheduleNextTimelineStep()
     FTimerManager& TimerManager = World->GetTimerManager();
     TimerManager.ClearTimer(TimelineTimerHandle);
 
-    const float Elapsed = static_cast<float>(World->GetTimeSeconds() - TimelineStartTime);
+    const float Elapsed = static_cast<float>(World->GetTimeSeconds() - TimelineStartTime) * ActiveTimelineRate;
     const float NextEventTime = TimelineNextIndex < TimelineOccurrences.Num()
         ? TimelineOccurrences[TimelineNextIndex].Time
         : TNumericLimits<float>::Max();
@@ -973,7 +978,8 @@ void UC_GlyphBase::ScheduleNextTimelineStep()
     const float NextTime = FMath::Min(NextEventTime, EndTime);
     if (NextTime == TNumericLimits<float>::Max()) return;
 
-    const float Delay = FMath::Max(0.f, NextTime - Elapsed);
+    //动作速度：按速率换算真实等待时间（Rate > 1 时等待更短）
+    const float Delay = FMath::Max(0.f, (NextTime - Elapsed) / ActiveTimelineRate);
     const uint64 Token = ExecutionToken;
     const uint32 Generation = TimelineGeneration;
     TimerManager.SetTimer(TimelineTimerHandle, FTimerDelegate::CreateWeakLambda(this, [this, Token, Generation]()
@@ -991,7 +997,7 @@ void UC_GlyphBase::AdvanceTimeline()
     const uint64 Token = ExecutionToken;
     const uint32 Generation = TimelineGeneration;
     const float Epsilon = 0.001f;
-    const float Elapsed = static_cast<float>(World->GetTimeSeconds() - TimelineStartTime);
+    const float Elapsed = static_cast<float>(World->GetTimeSeconds() - TimelineStartTime) * ActiveTimelineRate;
 
     //1. 到期事件（Time == Duration 的事件先于自动结束触发）
     while (TimelineNextIndex < TimelineOccurrences.Num()

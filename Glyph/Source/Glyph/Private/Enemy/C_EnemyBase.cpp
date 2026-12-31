@@ -8,6 +8,7 @@
 #include "AbilitySystemComponent.h"
 #include "GameplayEffect.h"
 #include "Glyph/C_GlyphInventoryComponent.h"
+#include "Kismet/GameplayStatics.h"
 #include "Map/C_GameMode.h"
 #include "GlyphLog.h"
 #include "Player/C_PlayerCharacter.h"
@@ -117,7 +118,7 @@ void AC_EnemyBase::SetElementalResistance(EGlyphAttribute Element, float Value)
 		*GetNameSafe(this), static_cast<int32>(Element), ClampedValue);
 }
 
-void AC_EnemyBase::ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> EffectOverride)
+void AC_EnemyBase::ApplyDamageToTarget(AC_BaseCharacter* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> EffectOverride)
 {
 	if (!IsValid(Target))return;
 
@@ -127,6 +128,25 @@ void AC_EnemyBase::ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage,
 	ApplyDamageEffectTo(Target, Damage, Attribute, Effect, this);
 
 	UE_LOG(LogGlyph, Verbose, TEXT("%s hit %s (Damage=%.1f)"), *GetNameSafe(this), *GetNameSafe(Target), Damage);
+}
+
+AC_BaseCharacter* AC_EnemyBase::FindAttackTarget() const
+{
+	//嘲讽：目标改为嘲讽者（泥偶被毁 / 过期后 GetTaunter 为空，回退到玩家）
+	if (HasStatus(EGlyphStatusType::Taunted))
+	{
+		if (AC_BaseCharacter* Taunter = Cast<AC_BaseCharacter>(GetTaunter()))
+		{
+			if (IsValid(Taunter) && IsHostileTo(Taunter)) return Taunter;
+		}
+	}
+
+	//玩家：隐身 / 地下（遁地）时看不见
+	if (AC_PlayerCharacter* Player = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(this, 0)))
+	{
+		if (!Player->IsHiddenFromEnemies()) return Player;
+	}
+	return nullptr;
 }
 
 void AC_EnemyBase::ApplyDamageEffectTo(AActor* Target, float Damage, EGlyphAttribute Attribute, TSubclassOf<UGameplayEffect> Effect, UObject* SourceObject)

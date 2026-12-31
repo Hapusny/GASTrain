@@ -19,10 +19,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Glyph/VFX/GreyVfx.h"
 #include "GlyphLog.h"
-#include "Kismet/GameplayStatics.h"
 #include "Map/C_GameMode.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "Player/C_PlayerCharacter.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -145,8 +143,38 @@ void AC_SmallMobCharacter::Tick(float DeltaSeconds)
 
 	StateTime += DeltaSeconds;
 
-	AC_PlayerCharacter* Target = FindPlayer();
-	if (!IsValid(Target))return;
+	//失明（失去视野）：不追踪不攻击，朝盲行方向直线前进；已起跳的扑击 / 冲锋继续走完
+	if (HasStatus(EGlyphStatusType::Blinded) && State != EMobState::Pounce && State != EMobState::Charge)
+	{
+		if (State != EMobState::Chase) EnterState(EMobState::Chase);
+		const FVector BlindDirection = GetBlindDirection();
+		AddMovementInput(BlindDirection, 1.f);
+		FaceDirection(BlindDirection, DeltaSeconds);
+		return;
+	}
+
+	//状态响应：被嘲讽 → 嘲讽者；玩家隐身 / 遁地 → 空
+	AC_BaseCharacter* Target = FindAttackTarget();
+
+	//已出手的动作（扑击 / 冲锋）继续走完（目标为空时不判定命中）
+	if (State == EMobState::Pounce)
+	{
+		TickPounce(DeltaSeconds, Target);
+		return;
+	}
+	if (State == EMobState::Charge)
+	{
+		TickCharge(DeltaSeconds, Target);
+		return;
+	}
+
+	if (!IsValid(Target))
+	{
+		//看不见目标：待机；前摇取消，后摇 / 硬直走完
+		if (State == EMobState::Windup) EnterState(EMobState::Chase);
+		if ((State == EMobState::Recover || State == EMobState::Stagger) && StateTime >= StateDuration) EnterState(EMobState::Chase);
+		return;
+	}
 
 	FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
 	ToTarget.Z = 0.f;
@@ -157,12 +185,6 @@ void AC_SmallMobCharacter::Tick(float DeltaSeconds)
 	{
 	case EMobState::Windup:
 		TickWindup(DeltaSeconds, Target, Distance, Direction);
-		break;
-	case EMobState::Pounce:
-		TickPounce(DeltaSeconds, Target);
-		break;
-	case EMobState::Charge:
-		TickCharge(DeltaSeconds, Target);
 		break;
 	case EMobState::Recover:
 	case EMobState::Stagger:
@@ -204,7 +226,7 @@ void AC_SmallMobCharacter::FaceDirection(const FVector& Direction, float DeltaSe
 	SetActorRotation(FRotator(0.f, NewRotation.Yaw, 0.f));
 }
 
-void AC_SmallMobCharacter::TickChase(float DeltaSeconds, AC_PlayerCharacter* Target, float Distance, const FVector& Direction)
+void AC_SmallMobCharacter::TickChase(float DeltaSeconds, AC_BaseCharacter* Target, float Distance, const FVector& Direction)
 {
 	UWorld* World = GetWorld();
 	const double Now = IsValid(World) ? World->GetTimeSeconds() : 0.0;
@@ -288,7 +310,7 @@ void AC_SmallMobCharacter::TickChase(float DeltaSeconds, AC_PlayerCharacter* Tar
 	}
 }
 
-void AC_SmallMobCharacter::TickWindup(float DeltaSeconds, AC_PlayerCharacter* Target, float Distance, const FVector& Direction)
+void AC_SmallMobCharacter::TickWindup(float DeltaSeconds, AC_BaseCharacter* Target, float Distance, const FVector& Direction)
 {
 	//前摇：站定；近战 / 远程持续转向目标，冲锋不转向（方向已锁定）
 	if (AttackMode != ESmallMobAttackMode::Charger)
@@ -338,7 +360,7 @@ void AC_SmallMobCharacter::TickWindup(float DeltaSeconds, AC_PlayerCharacter* Ta
 	}
 }
 
-void AC_SmallMobCharacter::TickPounce(float DeltaSeconds, AC_PlayerCharacter* Target)
+void AC_SmallMobCharacter::TickPounce(float DeltaSeconds, AC_BaseCharacter* Target)
 {
 	UWorld* World = GetWorld();
 	if (!IsValid(World))
@@ -385,7 +407,7 @@ void AC_SmallMobCharacter::TickPounce(float DeltaSeconds, AC_PlayerCharacter* Ta
 	}
 }
 
-void AC_SmallMobCharacter::TickCharge(float DeltaSeconds, AC_PlayerCharacter* Target)
+void AC_SmallMobCharacter::TickCharge(float DeltaSeconds, AC_BaseCharacter* Target)
 {
 	UWorld* World = GetWorld();
 	if (!IsValid(World))
@@ -468,13 +490,13 @@ void AC_SmallMobCharacter::Explode()
 {
 	UWorld* World = GetWorld();
 
-	//爆炸伤害：只伤玩家（半径内）
-	AC_PlayerCharacter* Target = FindPlayer();
+	//爆炸伤害：当前目标（嘲讽者 / 玩家）在半径内即结算
+	AC_BaseCharacter* Target = FindAttackTarget();
 	if (IsValid(Target))
 	{
-		FVector ToPlayer = Target->GetActorLocation() - GetActorLocation();
-		ToPlayer.Z = 0.f;
-		if (ToPlayer.Size() <= ExplodeRadius)
+		FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
+		ToTarget.Z = 0.f;
+		if (ToTarget.Size() <= ExplodeRadius)
 		{
 			ApplyDamageToPlayer(Target, AttackDamage);
 		}
@@ -537,22 +559,13 @@ void AC_SmallMobCharacter::ApplyInitialAttributes()
 	EnsureInitialAttributes(InitialAttributesEffect, /*bVerboseLog*/true);
 }
 
-AC_PlayerCharacter* AC_SmallMobCharacter::FindPlayer()
+void AC_SmallMobCharacter::ApplyDamageToPlayer(AC_BaseCharacter* Target, float Damage)
 {
-	if (!TargetPlayer.IsValid())
-	{
-		TargetPlayer = Cast<AC_PlayerCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
-	}
-	return TargetPlayer.Get();
+	//敌人开发：统一走 AC_EnemyBase::ApplyDamageToTarget（小怪用自己的 AttackDamageEffect / AttackAttribute）
+	Super::ApplyDamageToTarget(Target, Damage, AttackAttribute, AttackDamageEffect);
 }
 
-void AC_SmallMobCharacter::ApplyDamageToPlayer(AC_PlayerCharacter* Target, float Damage)
-{
-	//敌人开发：统一走 AC_EnemyBase::ApplyDamageToPlayer（小怪用自己的 AttackDamageEffect / AttackAttribute）
-	Super::ApplyDamageToPlayer(Target, Damage, AttackAttribute, AttackDamageEffect);
-}
-
-void AC_SmallMobCharacter::FireProjectile(AC_PlayerCharacter* Target)
+void AC_SmallMobCharacter::FireProjectile(AC_BaseCharacter* Target)
 {
 	if (!IsValid(Target))return;
 

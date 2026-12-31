@@ -7,6 +7,8 @@
 #include "UObject/Package.h"
 #include "Glyph/C_GlyphBase.h"
 #include "Glyph/C_GlyphAffixData.h"
+#include "Glyph/Glyphs/C_Glyph_Zephyr.h"
+#include "Glyph/Glyphs/C_Glyph_Slab.h"
 #include "Tests/C_GlyphTestVariant.h"
 
 namespace
@@ -228,6 +230,44 @@ bool FGlyphAssemblyChargeDamageTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Half charge damage x1.25"), Half.SpawnActorContext.Damage, 12.5f);
 	TestEqual(TEXT("Half charge speed x1.25"), Half.SpawnActorContext.FireSpeed, 2250.f);
 	TestEqual(TEXT("Half charge range x2"), Half.SpawnActorContext.Range, 800.f);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGlyphAssemblyActionSpeedTest, "Glyph.Assembly.ActionSpeedTimelineRate", EAutomationTestFlags::ApplicationContextMask | EAutomationTestFlags::EngineFilter)
+
+bool FGlyphAssemblyActionSpeedTest::RunTest(const FString& Parameters)
+{
+	//动作速度 = 时间轴播放速率：轻风变位加速 / 岩片变位减速写入 Context.TimelineRate
+	UC_GlyphBase* Glyph = MakeTestGlyph();
+	const TArray<FGlyphAffix> NoAffixes;
+
+	const FGlyphConfigurationContext Plain = BuildRunningContext(Glyph, NoVariants(), EGlyphType::AttackBase, 1, NoAffixes);
+	TestTrue(TEXT("default TimelineRate = 1"), FMath::IsNearlyEqual(Plain.TimelineRate, 1.f));
+
+	const float ZephyrRates[3] = { 1.10f, 1.12f, 1.15f };
+	for (int32 Level = 1; Level <= 3; ++Level)
+	{
+		UC_Glyph_Zephyr* Zephyr = NewObject<UC_Glyph_Zephyr>(GetTransientPackage(), NAME_None, RF_Transient);
+		Zephyr->CurrentLevel = Level;
+		const FGlyphConfigurationContext Context = BuildRunningContext(Glyph, SingleVariant(Zephyr), EGlyphType::AttackBase, 1, NoAffixes);
+		TestTrue(FString::Printf(TEXT("Zephyr L%d TimelineRate"), Level), FMath::IsNearlyEqual(Context.TimelineRate, ZephyrRates[Level - 1], 0.001f));
+	}
+
+	const float SlabRates[3] = { 0.90f, 0.88f, 0.85f };
+	for (int32 Level = 1; Level <= 3; ++Level)
+	{
+		UC_Glyph_Slab* Slab = NewObject<UC_Glyph_Slab>(GetTransientPackage(), NAME_None, RF_Transient);
+		Slab->CurrentLevel = Level;
+		const FGlyphConfigurationContext Context = BuildRunningContext(Glyph, SingleVariant(Slab), EGlyphType::AttackBase, 1, NoAffixes);
+		TestTrue(FString::Printf(TEXT("Slab L%d TimelineRate"), Level), FMath::IsNearlyEqual(Context.TimelineRate, SlabRates[Level - 1], 0.001f));
+	}
+
+	//钳制：越界速率钳到 [0.25, 4]
+	Glyph->LevelConfigurations[0].Attack.TimelineRate = 0.f;
+	TestTrue(TEXT("TimelineRate clamp min 0.25"), FMath::IsNearlyEqual(BuildRunningContext(Glyph, NoVariants(), EGlyphType::AttackBase, 1, NoAffixes).TimelineRate, 0.25f));
+	Glyph->LevelConfigurations[0].Attack.TimelineRate = 10.f;
+	TestTrue(TEXT("TimelineRate clamp max 4"), FMath::IsNearlyEqual(BuildRunningContext(Glyph, NoVariants(), EGlyphType::AttackBase, 1, NoAffixes).TimelineRate, 4.f));
 
 	return true;
 }
